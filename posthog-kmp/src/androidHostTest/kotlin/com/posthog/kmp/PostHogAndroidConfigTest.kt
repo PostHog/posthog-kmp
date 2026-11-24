@@ -25,6 +25,27 @@ class PostHogAndroidConfigTest {
     }
 
     @Test
+    fun maskFlagsDefaultToEnabled() {
+        val nativeConfig = PostHogConfig("phc_test") { sessionReplay { } }.toAndroidConfig()
+
+        assertEquals(true, nativeConfig.sessionReplayConfig.maskAllTextInputs)
+        assertEquals(true, nativeConfig.sessionReplayConfig.maskAllImages)
+    }
+
+    @Test
+    fun mapsMaskFlagsToNativeConfig() {
+        val nativeConfig = PostHogConfig("phc_test") {
+            sessionReplay {
+                maskAllTextInputs = false
+                maskAllImages = false
+            }
+        }.toAndroidConfig()
+
+        assertEquals(false, nativeConfig.sessionReplayConfig.maskAllTextInputs)
+        assertEquals(false, nativeConfig.sessionReplayConfig.maskAllImages)
+    }
+
+    @Test
     fun pushNotificationCaptureDefaultsMatchNativeSdk() {
         val nativeConfig = PostHogConfig("phc_test").toAndroidConfig()
 
