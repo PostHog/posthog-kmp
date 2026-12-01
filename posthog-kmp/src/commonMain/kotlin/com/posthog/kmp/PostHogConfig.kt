@@ -312,6 +312,7 @@ public class SessionReplayConfig private constructor(builder: Builder) {
         /**
          * Mask all text input values. Defaults to true. On Android and iOS, the project setting for mobile
          * replay can turn this on when it is off here. It never turns it off.
+         * On web the local value always wins over the project setting.
          */
         public var maskAllTextInputs: Boolean = true
 
