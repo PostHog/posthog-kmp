@@ -91,3 +91,8 @@ posthog-kmp@1.1.0:
   dir: ""
   intents:
     - orange-clocks-notice
+posthog-kmp@1.2.0:
+  dir: ""
+  intents:
+    - quiet-otters-listen
+    - serialize-collections-as-arrays

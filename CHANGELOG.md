@@ -1,5 +1,16 @@
 # posthog-kmp
 
+## 1.2.0
+
+### Minor Changes
+
+- Upgrade the Android SDK to 4.2.0, the JVM core to 7.2.0, and the iOS SDK to 4.2.0. On Android and iOS, session replay now also masks all text or all images when your project's mobile replay masking setting turns them on, even if `maskAllTextInputs` or `maskAllImages` is `false` in your config. The project setting never turns masking off. On iOS, Compose Multiplatform screens are masked whole while either is on; tag the Compose view `ph-no-mask` to show it. Web is unchanged.
+
+### Patch Changes
+
+- - Serialize a `Set`, and any other non-list collection, in event properties as a JSON array on the JS, Wasm and Apple targets. Wasm sent it as `"[a, b]"`, Apple handed posthog-ios an `NSSet` that it dropped, and JS left its members unconverted.
+  - Send a `Long` property value on the JS target as a number. It reached PostHog as `{"low_1":…,"high_1":…}`.
+
 ## 1.1.0
 
 ### Minor Changes
