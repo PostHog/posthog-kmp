@@ -310,15 +310,18 @@ public class SessionReplayConfig private constructor(builder: Builder) {
         public var enabled: Boolean = true
 
         /**
-         * Mask all text input values. Defaults to true. On Android and iOS, the project setting for mobile
-         * replay can turn this on when it is off here. It never turns it off.
-         * On web the local value always wins over the project setting.
+         * Mask all text and text inputs on Android and iOS, and text input values on web. Defaults to true.
+         * On Android and iOS, the project's mobile replay masking setting can turn this on when it is off here,
+         * but never turns it off. On iOS, Compose Multiplatform screens are masked whole while this or
+         * [maskAllImages] is in effect. On web, when replay is enabled here, this value takes precedence over
+         * the project's web masking setting.
          */
         public var maskAllTextInputs: Boolean = true
 
         /**
-         * Mask all images. Defaults to true. On Android and iOS, the project setting for mobile replay can
-         * turn this on when it is off here. It never turns it off.
+         * Mask all images on Android and iOS. Defaults to true. Web ignores it.
+         * On Android and iOS, the project's mobile replay masking setting can turn this on when it is off here,
+         * but never turns it off.
          */
         public var maskAllImages: Boolean = true
 
