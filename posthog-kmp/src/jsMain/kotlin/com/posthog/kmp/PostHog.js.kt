@@ -527,7 +527,11 @@ private fun Any?.toJsValue(): dynamic = when (this) {
         @Suppress("UNCHECKED_CAST")
         (this as Map<String, Any?>).toJsObject()
     }
-    is List<*> -> map { it.toJsValue() }.toTypedArray()
+    // Sets, queues and deques serialize as arrays, like every other collection.
+    is Collection<*> -> map { it.toJsValue() }.toTypedArray()
+    // Kotlin/JS boxes a Long as an object with low_1/high_1 fields and no toJSON, so it would
+    // reach PostHog as that object instead of a number. Values beyond 2^53 lose precision.
+    is Long -> toDouble()
     else -> this
 }
 

@@ -165,6 +165,14 @@ class PostHogWasmJsTest {
     }
 
     @Test
+    fun captureSerializesSetsAsArrays() {
+        PostHog.capture("checkout", mapOf("tags" to setOf("a"), "nested" to mapOf("ids" to setOf(1))))
+
+        assertEquals("""["a"]""", readPropertyJson(fakePostHog, "tags"))
+        assertEquals("""{"ids":[1]}""", readPropertyJson(fakePostHog, "nested"))
+    }
+
+    @Test
     fun featureFlagResultsAreConvertedToCommonModels() {
         val result = PostHog.getFeatureFlagResult("checkout-flow", sendFeatureFlagEvent = false)
         val allResults = PostHog.getAllFeatureFlags()
@@ -477,6 +485,7 @@ private fun readNestedNumber(target: PostHogJsApi, parent: String, key: String):
 private fun readDeepString(target: PostHogJsApi, parent: String, child: String, key: String): String = js("target[parent][child][key]")
 private fun readDeepBoolean(target: PostHogJsApi, parent: String, child: String, key: String): Boolean = js("target[parent][child][key]")
 private fun readArrayString(target: PostHogJsApi, parent: String, child: String, index: Int): String = js("target[parent][child][index]")
+private fun readPropertyJson(target: PostHogJsApi, key: String): String = js("JSON.stringify(target.properties[key])")
 private fun readTimestamp(target: PostHogJsApi): Double = js("target.captureOptions.timestamp.getTime()")
 private fun readTimestampIso(target: PostHogJsApi): String = js("target.captureOptions.timestamp.toISOString()")
 private fun invokeBeforeSend(target: PostHogJsApi): JsAny? = js(

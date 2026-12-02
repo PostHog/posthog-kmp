@@ -433,7 +433,7 @@ private fun Map<String, Any?>.toJsObject(): JsAny {
     return result
 }
 
-private fun List<*>.toJsArray(): JsAny {
+private fun Collection<*>.toJsArray(): JsAny {
     val result = createJsArray()
     forEach { appendJsArray(result, it.toJsAny()) }
     return result
@@ -448,7 +448,8 @@ private fun Any?.toJsAny(): JsAny? = when (this) {
         @Suppress("UNCHECKED_CAST")
         (this as Map<String, Any?>).toJsObject()
     }
-    is List<*> -> toJsArray()
+    // Sets, queues and deques serialize as arrays rather than falling through to toString().
+    is Collection<*> -> toJsArray()
     is OpaqueJsValue -> value
     else -> toString().toJsString()
 }

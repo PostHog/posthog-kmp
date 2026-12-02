@@ -40,8 +40,10 @@ private fun parseJsonArray(literal: String): List<*>? {
 private const val MAX_DEPTH = 512
 
 /**
- * Rebuilds the map so Kotlin booleans, including those nested in maps and lists, become real
- * `CFBoolean`s. Every other value is passed through untouched.
+ * Rebuilds the map so Kotlin booleans, including those nested in maps and collections, become real
+ * `CFBoolean`s, and so every collection becomes an `NSArray`. Without the latter a Kotlin [Set]
+ * would reach posthog-ios as an `NSSet`, which it drops. Every other value is passed through
+ * untouched.
  */
 internal fun Map<String, Any?>.toNativeProperties(): Map<Any?, *> = toNativeDictionary(ArrayList())
 
@@ -55,7 +57,7 @@ private fun Map<*, *>.toNativeDictionary(ancestors: ArrayList<Any>): Map<Any?, *
     return NSDictionary.dictionaryWithObjects(values.copy() as List<*>, forKeys = keys)
 }
 
-private fun List<*>.toNativeArray(ancestors: ArrayList<Any>): List<*> {
+private fun Collection<*>.toNativeArray(ancestors: ArrayList<Any>): List<*> {
     val values = NSMutableArray()
     for (value in this) {
         values.appendNative(value, ancestors)
@@ -76,7 +78,7 @@ private fun NSMutableArray.appendNative(value: Any?, ancestors: ArrayList<Any>) 
             val box = if (value) trueBox else falseBox
             if (box != null) addObjectsFromArray(box) else addObject(value)
         }
-        value !is Map<*, *> && value !is List<*> -> addObject(value)
+        value !is Map<*, *> && value !is Collection<*> -> addObject(value)
         // Handed over uncopied, for posthog-ios to reject as it did before this conversion existed.
         ancestors.size >= MAX_DEPTH || ancestors.holds(value) -> addObject(value)
         else -> {
@@ -84,7 +86,7 @@ private fun NSMutableArray.appendNative(value: Any?, ancestors: ArrayList<Any>) 
             val container = if (value is Map<*, *>) {
                 value.toNativeDictionary(ancestors)
             } else {
-                (value as List<*>).toNativeArray(ancestors)
+                (value as Collection<*>).toNativeArray(ancestors)
             }
             ancestors.removeAt(ancestors.size - 1)
             addObject(container)
