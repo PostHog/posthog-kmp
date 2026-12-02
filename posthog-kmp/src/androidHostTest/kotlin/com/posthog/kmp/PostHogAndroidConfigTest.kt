@@ -25,6 +25,23 @@ class PostHogAndroidConfigTest {
     }
 
     @Test
+    fun mapsMaskFlagsToNativeConfigIndependently() {
+        for (text in listOf(false, true)) {
+            for (images in listOf(false, true)) {
+                val nativeConfig = PostHogConfig("phc_test") {
+                    sessionReplay {
+                        maskAllTextInputs = text
+                        maskAllImages = images
+                    }
+                }.toAndroidConfig()
+
+                assertEquals(text, nativeConfig.sessionReplayConfig.maskAllTextInputs, "text=$text images=$images")
+                assertEquals(images, nativeConfig.sessionReplayConfig.maskAllImages, "text=$text images=$images")
+            }
+        }
+    }
+
+    @Test
     fun pushNotificationCaptureDefaultsMatchNativeSdk() {
         val nativeConfig = PostHogConfig("phc_test").toAndroidConfig()
 

@@ -30,6 +30,22 @@ class SessionReplayConfigIosTest {
     }
 
     @Test
+    fun testMaskFlagsAreAppliedIndependently() {
+        for (text in listOf(false, true)) {
+            for (images in listOf(false, true)) {
+                val native = nativeConfigFor(
+                    SessionReplayConfig {
+                        maskAllTextInputs = text
+                        maskAllImages = images
+                    }
+                )
+                assertEquals(text, native.sessionReplayConfig.maskAllTextInputs, "text=$text images=$images")
+                assertEquals(images, native.sessionReplayConfig.maskAllImages, "text=$text images=$images")
+            }
+        }
+    }
+
+    @Test
     fun testThrottleDelayIsConvertedToSeconds() {
         val native = nativeConfigFor(SessionReplayConfig { throttleDelayMs = 2500L })
         assertEquals(2.5, native.sessionReplayConfig.throttleDelay)
