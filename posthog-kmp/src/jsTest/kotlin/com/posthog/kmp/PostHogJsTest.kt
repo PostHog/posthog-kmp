@@ -181,6 +181,18 @@ class PostHogJsTest {
     }
 
     @Test
+    fun testCaptureSerializesSetsAsArraysAndLongsAsNumbers() {
+        PostHog.capture(
+            "test_event",
+            mapOf("tags" to setOf("a"), "nested" to mapOf("ids" to setOf(1)), "ms" to 5L)
+        )
+        val call = getCall("capture")
+        assertEquals("""["a"]""", stringify(call[1]["tags"]))
+        assertEquals("""{"ids":[1]}""", stringify(call[1]["nested"]))
+        assertEquals("5", stringify(call[1]["ms"]))
+    }
+
+    @Test
     fun testIdentifyRoutesCorrectly() {
         PostHog.identify("user_123", mapOf("email" to "test@example.com"))
         val call = getCall("identify")
@@ -668,6 +680,7 @@ class PostHogJsTest {
     }
 }
 
+private fun stringify(value: dynamic): String = js("JSON.stringify(value)")
 private fun hasOwnProperty(target: dynamic, key: String): Boolean =
     js("Object.prototype.hasOwnProperty.call(target, key)")
 private fun readNestedArrayString(target: dynamic, key: String, outerIndex: Int, innerIndex: Int): String =

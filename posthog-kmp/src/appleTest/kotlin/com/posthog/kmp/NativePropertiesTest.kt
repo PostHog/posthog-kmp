@@ -72,6 +72,20 @@ class NativePropertiesTest {
     }
 
     @Test
+    fun testSetsSerializeAsJsonArrays() {
+        val properties = mapOf(
+            "tags" to setOf("a"),
+            "nested" to mapOf("ids" to setOf(1)),
+            "inList" to listOf(setOf(true))
+        )
+
+        assertEquals(
+            """{"inList":[[true]],"nested":{"ids":[1]},"tags":["a"]}""",
+            json(properties.toNativeProperties())
+        )
+    }
+
+    @Test
     fun testSelfReferentialValueDoesNotRecurseForever() {
         val cycle = mutableListOf<Any?>()
         cycle.add(cycle)
