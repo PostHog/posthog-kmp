@@ -63,6 +63,38 @@ class PostHogWasmJsTest {
     }
 
     @Test
+    fun setupMapsMaskFlagsToSessionRecordingIndependently() {
+        for (text in listOf(false, true)) {
+            for (images in listOf(false, true)) {
+                fakePostHog = createFakePostHog()
+                mockPostHogWasmJs = fakePostHog
+                currentConfig = null
+
+                PostHog.setup(
+                    PostHogConfig("phc_test") {
+                        sessionReplay {
+                            maskAllTextInputs = text
+                            maskAllImages = images
+                        }
+                    },
+                    PostHogContext()
+                )
+
+                assertEquals(
+                    text,
+                    readDeepBoolean(fakePostHog, "options", "session_recording", "maskAllInputs"),
+                    "text=$text images=$images"
+                )
+                assertEquals(
+                    images,
+                    readDeepBoolean(fakePostHog, "options", "session_recording", "maskAllImages"),
+                    "text=$text images=$images"
+                )
+            }
+        }
+    }
+
+    @Test
     fun setupMapsBeforeSendToPostHogJs() {
         PostHog.setup(
             PostHogConfig("phc_test") {

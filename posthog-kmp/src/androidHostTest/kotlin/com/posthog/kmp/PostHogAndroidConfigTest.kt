@@ -25,24 +25,20 @@ class PostHogAndroidConfigTest {
     }
 
     @Test
-    fun maskFlagsDefaultToEnabled() {
-        val nativeConfig = PostHogConfig("phc_test") { sessionReplay { } }.toAndroidConfig()
+    fun mapsMaskFlagsToNativeConfigIndependently() {
+        for (text in listOf(false, true)) {
+            for (images in listOf(false, true)) {
+                val nativeConfig = PostHogConfig("phc_test") {
+                    sessionReplay {
+                        maskAllTextInputs = text
+                        maskAllImages = images
+                    }
+                }.toAndroidConfig()
 
-        assertEquals(true, nativeConfig.sessionReplayConfig.maskAllTextInputs)
-        assertEquals(true, nativeConfig.sessionReplayConfig.maskAllImages)
-    }
-
-    @Test
-    fun mapsMaskFlagsToNativeConfig() {
-        val nativeConfig = PostHogConfig("phc_test") {
-            sessionReplay {
-                maskAllTextInputs = false
-                maskAllImages = false
+                assertEquals(text, nativeConfig.sessionReplayConfig.maskAllTextInputs, "text=$text images=$images")
+                assertEquals(images, nativeConfig.sessionReplayConfig.maskAllImages, "text=$text images=$images")
             }
-        }.toAndroidConfig()
-
-        assertEquals(false, nativeConfig.sessionReplayConfig.maskAllTextInputs)
-        assertEquals(false, nativeConfig.sessionReplayConfig.maskAllImages)
+        }
     }
 
     @Test

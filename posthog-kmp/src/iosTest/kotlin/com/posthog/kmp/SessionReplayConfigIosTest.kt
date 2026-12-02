@@ -30,15 +30,19 @@ class SessionReplayConfigIosTest {
     }
 
     @Test
-    fun testMaskFlagsAreApplied() {
-        val native = nativeConfigFor(
-            SessionReplayConfig {
-                maskAllTextInputs = false
-                maskAllImages = false
+    fun testMaskFlagsAreAppliedIndependently() {
+        for (text in listOf(false, true)) {
+            for (images in listOf(false, true)) {
+                val native = nativeConfigFor(
+                    SessionReplayConfig {
+                        maskAllTextInputs = text
+                        maskAllImages = images
+                    }
+                )
+                assertEquals(text, native.sessionReplayConfig.maskAllTextInputs, "text=$text images=$images")
+                assertEquals(images, native.sessionReplayConfig.maskAllImages, "text=$text images=$images")
             }
-        )
-        assertEquals(false, native.sessionReplayConfig.maskAllTextInputs)
-        assertEquals(false, native.sessionReplayConfig.maskAllImages)
+        }
     }
 
     @Test
