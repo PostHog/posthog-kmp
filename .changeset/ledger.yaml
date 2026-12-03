@@ -96,3 +96,7 @@ posthog-kmp@1.2.0:
   intents:
     - quiet-otters-listen
     - serialize-collections-as-arrays
+posthog-kmp@1.3.0:
+  dir: ""
+  intents:
+    - brave-lions-climb

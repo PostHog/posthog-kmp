@@ -1,5 +1,11 @@
 # posthog-kmp
 
+## 1.3.0
+
+### Minor Changes
+
+- Raise the Android `minSdk` from 21 to 23 to match `posthog-android`.
+
 ## 1.2.0
 
 ### Minor Changes
