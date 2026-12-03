@@ -57,7 +57,7 @@ kotlin {
     android {
         namespace = "com.posthog.kmp"
         compileSdk = libs.versions.android.compileSdk.get().toInt()
-        minSdk = 21
+        minSdk = 23
 
         withHostTestBuilder {}
 
