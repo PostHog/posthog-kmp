@@ -121,7 +121,7 @@ The native SDKs list every change in their own guides: [posthog-android](https:/
 - [ ] Build your Xcode app once and commit the updated `KotlinMultiplatformLinkedPackage`, which now pins posthog-ios 4.0. If that build stops with `Synthetic project state updated`, run it again.
 - [ ] Remove `screenshot` from `SessionRecordingConfig`, and mask custom-drawn content before you ship.
 - [ ] If you record session replay on iOS with Compose Multiplatform, expect Compose screens to be recorded fully masked (see [Session replay](#session-replay)).
-- [ ] If you send events through a reverse proxy or a self-hosted instance, serve `/i/v1/analytics/events`, forward its `Authorization`, `PostHog-*`, `Content-Type`, `Content-Encoding` and `User-Agent` headers, and pass the response body through unchanged.
+- [ ] If you send events through a reverse proxy or a self-hosted instance, serve `/i/v1/analytics/events`, forward its `Authorization`, `PostHog-*`, `Content-Type`, `Content-Encoding` and `User-Agent` headers, pass PostHog's status code, response body and `Retry-After` through unchanged, forward the client IP in `X-Forwarded-For`, and accept request bodies up to 20 MB.
 - [ ] Update `reloadFeatureFlags` callbacks that are function references or `() -> Unit` values to take the new `PostHogFeatureFlagsLoaded` parameter.
 - [ ] Check that `projectToken` is your project token (`phc_...`), not a personal API key (`phx_...`).
 - [ ] If you call `register("\$process_person_profile", false)`, remove it and use `personProfiles` instead (see [Event changes](#event-changes)).
@@ -185,7 +185,9 @@ Because `screenshot` is gone, positional arguments and destructuring shift: `thr
 Android, JVM, iOS and macOS send events to `/i/v1/analytics/events` with the project token in an `Authorization: Bearer` header, instead of `/batch`. PostHog Cloud already serves this path. A reverse proxy or self-hosted instance must serve it too. A reverse proxy must:
 
 - Pass these request headers through unchanged: `Authorization` (`Bearer <project token>`), `PostHog-Sdk-Info`, `PostHog-Attempt`, `PostHog-Request-Id`, `PostHog-Request-Timestamp`, `Content-Type`, `Content-Encoding` and `User-Agent`. PostHog answers 401 without `Authorization` and 400 without the others, and the events are dropped.
-- Pass PostHog's response body through unchanged. A 2xx response whose body isn't PostHog's `{"results": {...}}` drops the events instead of retrying them.
+- Pass PostHog's response through unchanged: its status code, response body, and `Retry-After` header. A 2xx response whose body isn't PostHog's `{"results": {...}}` drops the events instead of retrying them, and `Retry-After` sets the wait before the SDK resends, up to 30 seconds.
+- Forward the client IP in `X-Forwarded-For`, or PostHog geolocates every event to your proxy.
+- Accept request bodies up to 20 MB. AI requests from `captureAi()` are often larger than 1 MB, the default limit in nginx and ingress-nginx.
 
 A proxy set up from PostHog's [proxy guides](https://posthog.com/docs/advanced/proxy) before 29 October 2026 strips `Authorization`, so PostHog answers 401 and the events are dropped; update it from the current guide. PostHog's managed reverse proxy needs no change.
 
