@@ -71,9 +71,10 @@ public object PostHog {
      * [capture].
      *
      * Takes the same arguments as [capture] and goes through the same [PostHogConfig.beforeSend]
-     * callbacks. The event is queued separately from other events and sent unchanged: the SDK
-     * doesn't redact or truncate prompts, outputs or media. PostHog drops an event sent here whose
-     * name doesn't start with `$ai_`. [capture] never sends events here, even ones named `$ai_*`.
+     * callbacks. The event is queued separately from other events. The SDK doesn't redact or truncate
+     * prompts, outputs or media, but an event over [PostHogConfig.captureAiMaxEventBytes] loses its
+     * content properties. PostHog drops an event sent here whose name doesn't start with `$ai_`. [capture]
+     * never sends events here, even ones named `$ai_*`.
      *
      * Supported on Android, JVM, iOS and macOS. On JavaScript and Wasm it sends nothing and returns
      * `null`.
