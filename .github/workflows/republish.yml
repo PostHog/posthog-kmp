@@ -104,6 +104,7 @@ jobs:
         with:
           client-id: ${{ secrets.GH_APP_POSTHOG_KMP_RELEASER_APP_ID }}
           private-key: ${{ secrets.GH_APP_POSTHOG_KMP_RELEASER_PRIVATE_KEY }}
+          permission-contents: write
 
       - name: Tag and push (if missing)
         env:
