@@ -379,7 +379,7 @@ jobs:
         continue-on-error: true
         run: |
           gh repo clone PostHog/sdk-specs "$RUNNER_TEMP/sdk-specs" -- --depth 1
-          python3 -m pip install --quiet -r scripts/requirements.txt
+          python3 -m pip install --quiet --require-hashes --only-binary :all: -r scripts/requirements.txt
           python3 scripts/generate_markdown.py --sdk-specs "$RUNNER_TEMP/sdk-specs"
           git add references
         env:
