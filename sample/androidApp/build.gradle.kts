@@ -8,7 +8,11 @@ plugins {
 
 android {
     namespace = "com.posthog.kmp.sample"
-    compileSdk = libs.versions.android.sampleCompileSdk.get().toInt()
+    compileSdk {
+        version = release(libs.versions.android.sampleCompileSdk.get().toInt()) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.posthog.kmp.sample"
