@@ -397,8 +397,7 @@ jobs:
         if: steps.python.outcome == 'failure' || steps.reference.outcome == 'failure'
         run: echo "::warning::The SDK reference didn't regenerate. Run generate-references.yml to retry."
 
-      # Installation tokens live 60 minutes; everything from here on (commit,
-      # publish, tag, release) must fit inside that window.
+      # Minted after the reference run, and revoked below before Gradle publishes.
       - name: Get GitHub App token
         id: releaser
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -450,8 +449,27 @@ jobs:
           echo "commit-hash=$commit_hash" >> "$GITHUB_OUTPUT"
           echo "Created commit $commit_hash on main"
 
+      # Revoke the release token before Gradle runs build plugins and dependencies.
+      # The action's post step then only warns that revoking the already-revoked token failed.
+      # A failed revoke fails the job before publishing. Run republish.yml to finish the release.
+      - name: Revoke GitHub App token
+        id: revoke-token
+        if: always() && steps.releaser.outputs.token != ''
+        env:
+          GH_APP_TOKEN: ${{ steps.releaser.outputs.token }}
+        run: |
+          curl -fsS --connect-timeout 10 --max-time 30 -X DELETE \
+            -H "Authorization: Bearer $GH_APP_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/installation/token
+
+      - name: Warn if the GitHub App token wasn't revoked
+        if: failure() && steps.revoke-token.outcome == 'failure'
+        run: echo "::warning::Revoking the GitHub App token failed, so the release stopped before publishing. Run republish.yml to finish the release."
+
       - name: Sync checkout to release commit
-        if: steps.commit-version-bump.outputs.commit-hash != ''
+        if: steps.commit-version-bump.outputs.commit-hash != '' && steps.revoke-token.outcome == 'success'
         env:
           COMMIT_HASH: ${{ steps.commit-version-bump.outputs.commit-hash }}
         run: |
@@ -460,7 +478,7 @@ jobs:
 
       # Publish before tagging so a failed publish does not leave a dangling tag.
       - name: Publish to Maven Central
-        if: steps.commit-version-bump.outputs.commit-hash != ''
+        if: steps.commit-version-bump.outputs.commit-hash != '' && steps.revoke-token.outcome == 'success'
         env:
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.SONATYPE_USERNAME }}
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.SONATYPE_PASSWORD }}
@@ -471,11 +489,21 @@ jobs:
             --no-daemon \
             --no-configuration-cache
 
+      # A fresh token, minted after Gradle ran, so its plugins and dependencies never run while a token exists.
+      - name: Get GitHub App token for tagging
+        id: releaser-tag
+        if: steps.commit-version-bump.outputs.commit-hash != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.GH_APP_POSTHOG_KMP_RELEASER_APP_ID }}
+          private-key: ${{ secrets.GH_APP_POSTHOG_KMP_RELEASER_PRIVATE_KEY }}
+          permission-contents: write
+
       - name: Tag and push
         if: steps.commit-version-bump.outputs.commit-hash != ''
         env:
           NEW_VERSION: ${{ needs.prepare-release-candidate.outputs.new-version }}
-          GH_APP_TOKEN: ${{ steps.releaser.outputs.token }}
+          GH_APP_TOKEN: ${{ steps.releaser-tag.outputs.token }}
         run: |
           git tag -a "$NEW_VERSION" -m "$NEW_VERSION"
           git push "https://x-access-token:${GH_APP_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$NEW_VERSION"
@@ -483,7 +511,7 @@ jobs:
       - name: Create GitHub Release
         if: steps.commit-version-bump.outputs.commit-hash != ''
         env:
-          GH_TOKEN: ${{ steps.releaser.outputs.token }}
+          GH_TOKEN: ${{ steps.releaser-tag.outputs.token }}
           NEW_VERSION: ${{ needs.prepare-release-candidate.outputs.new-version }}
           COMMIT_SHA: ${{ steps.commit-version-bump.outputs.commit-hash }}
         run: |
