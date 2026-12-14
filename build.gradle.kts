@@ -33,6 +33,14 @@ plugins.withType<org.jetbrains.kotlin.gradle.targets.js.yarn.YarnPlugin> {
     }
 }
 
+// Yarn Classic can exit successfully without installing anything if its network mutex times out.
+tasks.configureEach {
+    when (name) {
+        "kotlinWasmToolingSetup" -> mustRunAfter("kotlinNpmInstall")
+        "kotlinWasmNpmInstall" -> mustRunAfter("kotlinNpmInstall", "kotlinWasmToolingSetup")
+    }
+}
+
 detekt {
     buildUponDefaultConfig = true
     allRules = false
