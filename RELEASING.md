@@ -96,4 +96,6 @@ The `Release` workflow depends on the following being set up (see the [handbook]
 
 ## Rotating Sonatype / GPG credentials
 
-Follow [Android's rotation instructions](https://github.com/PostHog/posthog-android/blob/main/RELEASING.md#rotating-sonatype-user-token) to generate the credentials. Update them under [Settings > Environments](https://github.com/PostHog/posthog-kmp/settings/environments) > **Release** > **Environment secrets**. Android and KMP share credentials, but updating one repository does not update the other. Update both environments and verify a signed publication from each before retiring the old credentials.
+Follow [Android's rotation instructions](https://github.com/PostHog/posthog-android/blob/main/RELEASING.md#rotating-sonatype-user-token) to generate the credentials. Update them under [Settings > Environments](https://github.com/PostHog/posthog-kmp/settings/environments) > **Release** > **Environment secrets**.
+
+Android uses [Actions repository secrets](https://github.com/PostHog/posthog-android/settings/secrets/actions) rather than environment secrets. Update the shared credentials in both places and verify a signed publication from each repository before retiring the old credentials.
