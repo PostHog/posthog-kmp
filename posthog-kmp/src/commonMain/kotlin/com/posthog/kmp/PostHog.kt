@@ -72,9 +72,9 @@ public object PostHog {
      *
      * Takes the same arguments as [capture] and goes through the same [PostHogConfig.beforeSend]
      * callbacks. The event is queued separately from other events. The SDK doesn't redact or truncate
-     * prompts, outputs or media, but an event over [PostHogConfig.captureAiMaxEventBytes] loses its
-     * content properties. PostHog drops an event sent here whose name doesn't start with `$ai_`. [capture]
-     * never sends events here, even ones named `$ai_*`.
+     * prompts, outputs or media, but an event over the project's size limit is sent without its content
+     * properties (see [PostHogConfig.captureAiMaxEventBytes]). PostHog drops an event sent here whose name
+     * doesn't start with `$ai_`. [capture] never sends events here, even ones named `$ai_*`.
      *
      * Supported on Android, JVM, iOS and macOS. On JavaScript and Wasm it sends nothing and returns
      * `null`.
@@ -91,7 +91,7 @@ public object PostHog {
      * @param options Optional capture options (groups, timestamp, event options)
      * @return The event's UUID once the SDK has queued it, or `null` when it won't be sent: the SDK
      *   is not set up, disabled or opted out, a [PostHogConfig.beforeSend] callback dropped it, the
-     *   event is too large, or the platform is JavaScript or Wasm
+     *   event is too large even without its content properties, or the platform is JavaScript or Wasm
      */
     public fun captureAi(
         event: String,
