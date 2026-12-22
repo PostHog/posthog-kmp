@@ -347,16 +347,16 @@ jobs:
           rm -rf release-candidate
 
       - name: Set up JDK 17
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v4.7.1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'zulu'
           java-version: '17'
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v4.4.4
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Cache Kotlin Native
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v4.2.4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.konan
           key: ${{ runner.os }}-konan-${{ hashFiles('**/*.gradle.kts') }}
@@ -379,7 +379,7 @@ jobs:
         continue-on-error: true
         run: |
           gh repo clone PostHog/sdk-specs "$RUNNER_TEMP/sdk-specs" -- --depth 1
-          python3 -m pip install --quiet -r scripts/requirements.txt
+          python3 -m pip install --quiet --require-hashes --only-binary :all: -r scripts/requirements.txt
           python3 scripts/generate_markdown.py --sdk-specs "$RUNNER_TEMP/sdk-specs"
           git add references
         env:
@@ -405,6 +405,7 @@ jobs:
         with:
           client-id: ${{ secrets.GH_APP_POSTHOG_KMP_RELEASER_APP_ID }}
           private-key: ${{ secrets.GH_APP_POSTHOG_KMP_RELEASER_PRIVATE_KEY }}
+          permission-contents: write
 
       # Commit via the GraphQL createCommitOnBranch API so the commit is signed
       # by GitHub (satisfies the signed-commits ruleset). ghcommit-action wraps

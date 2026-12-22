@@ -30,7 +30,14 @@ plugins.withType<org.jetbrains.kotlin.gradle.targets.js.yarn.YarnPlugin> {
         resolution("brace-expansion", "2.1.2")
         resolution("fast-uri", "3.1.4")
         resolution("body-parser", "1.20.6")
-        resolution("dompurify", "3.4.16")
+    }
+}
+
+// Yarn Classic can exit successfully without installing anything if its network mutex times out.
+tasks.configureEach {
+    when (name) {
+        "kotlinWasmToolingSetup" -> mustRunAfter("kotlinNpmInstall")
+        "kotlinWasmNpmInstall" -> mustRunAfter("kotlinNpmInstall", "kotlinWasmToolingSetup")
     }
 }
 

@@ -10,7 +10,11 @@ plugins {
 kotlin {
     android {
         namespace = "com.posthog.kmp.sample.shared"
-        compileSdk = libs.versions.android.sampleCompileSdk.get().toInt()
+        compileSdk {
+            version = release(libs.versions.android.sampleCompileSdk.get().toInt()) {
+                minorApiLevel = 1
+            }
+        }
         minSdk = 24
 
         compilerOptions {
