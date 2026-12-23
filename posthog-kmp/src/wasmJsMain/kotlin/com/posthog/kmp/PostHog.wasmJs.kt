@@ -57,14 +57,21 @@ private fun PersonProfiles.postHogValue(): String = when (this) {
 }
 
 private fun configureSessionRecording(options: JsAny, config: SessionReplayConfig) {
+    val capturePerformance = createJsObject()
+    setJsProperty(capturePerformance, "network_timing", config.captureNetworkTelemetry.toJsBoolean())
+    setJsProperty(options, "capture_performance", capturePerformance)
+
     val sessionRecording = createJsObject()
     setJsProperty(sessionRecording, "maskAllInputs", config.maskAllTextInputs.toJsBoolean())
     setJsProperty(sessionRecording, "maskAllImages", config.maskAllImages.toJsBoolean())
+    setJsProperty(sessionRecording, "recordHeaders", config.captureNetworkHeaders.toJsBoolean())
+    setJsProperty(sessionRecording, "recordBody", config.captureNetworkBodies.toJsBoolean())
+    config.maskCapturedNetworkRequest?.let { maskCallback ->
+        setMaskCapturedNetworkRequestCallback(sessionRecording) { data ->
+            processMaskCapturedNetworkRequest(maskCallback, data)
+        }
+    }
     setJsProperty(sessionRecording, "captureLogs", config.captureLogs.toJsBoolean())
-
-    val networkCapture = createJsObject()
-    setJsProperty(networkCapture, "recordHeaders", config.captureNetworkTelemetry.toJsBoolean())
-    setJsProperty(sessionRecording, "networkCaptureConfig", networkCapture)
     setJsProperty(options, "session_recording", sessionRecording)
 }
 
@@ -332,6 +339,61 @@ private fun JsAny.toFeatureFlagResult(): FeatureFlagResult? {
     return featureFlagResult(key = key, enabled = enabled, variant = variant, payload = payload)
 }
 
+private fun processMaskCapturedNetworkRequest(
+    maskCallback: (CapturedNetworkRequest) -> CapturedNetworkRequest?,
+    data: JsAny?
+): JsAny? {
+    data ?: return null
+    val input = CapturedNetworkRequest(
+        url = getJsStringProperty(data, "name") ?: "",
+        method = getJsStringProperty(data, "method"),
+        statusCode = getJsProperty(data, "status")
+            ?.takeIf { isJsNumber(it) }
+            ?.toKotlinDouble()
+            ?.takeIf { it.isFinite() }
+            ?.toInt(),
+        requestHeaders = getJsStringMapProperty(data, "requestHeaders"),
+        responseHeaders = getJsStringMapProperty(data, "responseHeaders"),
+        requestBody = getJsStringProperty(data, "requestBody"),
+        responseBody = getJsStringProperty(data, "responseBody")
+    )
+    val masked = maskCallback(input) ?: return null
+    setJsProperty(data, "name", masked.url.toJsString())
+    setOrDeleteJsProperty(data, "method", masked.method?.toJsString())
+    setOrDeleteJsProperty(data, "status", masked.statusCode?.let { numberToJsAny(it.toDouble()) })
+    setOrDeleteJsProperty(data, "requestHeaders", masked.requestHeaders?.toJsObject())
+    setOrDeleteJsProperty(data, "responseHeaders", masked.responseHeaders?.toJsObject())
+    setOrDeleteJsProperty(data, "requestBody", masked.requestBody?.toJsString())
+    setOrDeleteJsProperty(data, "responseBody", masked.responseBody?.toJsString())
+    return data
+}
+
+private fun getJsStringProperty(target: JsAny, key: String): String? =
+    getJsProperty(target, key)?.takeIf { isJsString(it) }?.toKotlinString()
+
+private fun getJsStringMapProperty(target: JsAny, key: String): MutableMap<String, String>? =
+    getJsProperty(target, key)?.takeIf { isPlainJsObject(it) }?.toKotlinStringMap()
+
+private fun JsAny.toKotlinStringMap(): MutableMap<String, String> {
+    val keys = jsObjectKeys(this)
+    val length = jsArrayLength(keys)
+    val result = LinkedHashMap<String, String>(length)
+    repeat(length) { index ->
+        val key = jsArrayItem(keys, index)?.toKotlinString() ?: return@repeat
+        val value = getJsProperty(this, key) ?: return@repeat
+        result[key] = jsValueToString(value)
+    }
+    return result
+}
+
+private fun setOrDeleteJsProperty(target: JsAny, key: String, value: JsAny?) {
+    if (value == null) {
+        deleteJsProperty(target, key)
+    } else {
+        setJsProperty(target, key, value)
+    }
+}
+
 private fun processBeforeSend(config: PostHogConfig, captureResult: JsAny?): JsAny? {
     captureResult ?: return null
     return try {
@@ -487,8 +549,12 @@ private fun createJsError(name: String, message: String, stack: String): JsAny =
     js("Object.assign(new Error(message), { name: name, stack: stack })")
 private fun numberToJsAny(value: Double): JsAny = js("value")
 private fun setJsProperty(target: JsAny, key: String, value: JsAny?): Unit = js("{ target[key] = value; }")
+private fun deleteJsProperty(target: JsAny, key: String): Unit = js("{ delete target[key]; }")
 private fun setBeforeSendCallback(target: JsAny, callback: (JsAny?) -> JsAny?): Unit =
     js("{ target.before_send = callback; }")
+private fun setMaskCapturedNetworkRequestCallback(target: JsAny, callback: (JsAny?) -> JsAny?): Unit =
+    js("{ target.maskCapturedNetworkRequestFn = callback; }")
+private fun jsValueToString(value: JsAny): String = js("String(value)")
 private fun getJsProperty(target: JsAny, key: String): JsAny? = js("target[key]")
 private fun appendJsArray(target: JsAny, value: JsAny?): Unit = js("{ target.push(value); }")
 private fun jsArrayLength(value: JsAny): Int = js("value.length")

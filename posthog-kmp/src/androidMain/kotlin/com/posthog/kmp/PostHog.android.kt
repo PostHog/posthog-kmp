@@ -1,6 +1,7 @@
 package com.posthog.kmp
 
 import android.util.Log
+import com.posthog.PostHogMaskCapturedNetworkRequest
 import com.posthog.android.PostHogAndroid
 import com.posthog.android.PostHogAndroidConfig
 import com.posthog.android.replay.PostHogSessionReplayConfig
@@ -62,7 +63,33 @@ internal fun PostHogConfig.toAndroidConfig(): PostHogAndroidConfig {
                 throttleDelayMs = sessionConfig.throttleDelayMs
             ).apply {
                 verifyScreenshotMaskAlignment = sessionConfig.verifyScreenshotMaskAlignment
+                captureNetworkHeaders = sessionConfig.captureNetworkHeaders
+                captureNetworkBodies = sessionConfig.captureNetworkBodies
+                maskCapturedNetworkRequest = sessionConfig.maskCapturedNetworkRequest?.toAndroidMaskCallback()
             }
         }
+    }
+}
+
+private fun ((CapturedNetworkRequest) -> CapturedNetworkRequest?).toAndroidMaskCallback():
+    PostHogMaskCapturedNetworkRequest = PostHogMaskCapturedNetworkRequest { nativeRequest ->
+    val kmpRequest = CapturedNetworkRequest(
+        url = nativeRequest.url,
+        method = nativeRequest.method,
+        statusCode = nativeRequest.statusCode,
+        requestHeaders = nativeRequest.requestHeaders?.toMutableMap(),
+        responseHeaders = nativeRequest.responseHeaders?.toMutableMap(),
+        requestBody = nativeRequest.requestBody,
+        responseBody = nativeRequest.responseBody
+    )
+    val masked = this(kmpRequest) ?: return@PostHogMaskCapturedNetworkRequest null
+    nativeRequest.apply {
+        url = masked.url
+        masked.method?.let { method = it }
+        statusCode = masked.statusCode
+        requestHeaders = masked.requestHeaders?.toMutableMap()
+        responseHeaders = masked.responseHeaders?.toMutableMap()
+        requestBody = masked.requestBody
+        responseBody = masked.responseBody
     }
 }

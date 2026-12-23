@@ -299,6 +299,67 @@ public class ErrorTrackingConfig private constructor(builder: Builder) {
     }
 }
 
+/**
+ * A network request captured for session replay, passed to
+ * [SessionReplayConfig.maskCapturedNetworkRequest] after mandatory privacy cleaning has been applied.
+ *
+ * Mutate properties in place or return a new instance to customize what is recorded, or return
+ * `null` to drop the request from replay.
+ *
+ * @property url Recorded request URL with any embedded user credentials and `#fragment` already
+ *   removed on mobile.
+ * @property method HTTP request method (for example, `"GET"` or `"POST"`), or `null` when
+ *   unavailable (such as browser initial performance entries).
+ * @property statusCode HTTP response status code, or `null` when no response was received.
+ * @property requestHeaders Captured request headers with lowercase names and sensitive values
+ *   replaced by `"redacted"`, or `null` when header capture is disabled or unavailable.
+ * @property responseHeaders Captured response headers with lowercase names and sensitive values
+ *   replaced by `"redacted"`, or `null` when header capture is disabled or no response was received.
+ * @property requestBody Captured request body string (or a size or deny-list placeholder), or
+ *   `null` when body capture is disabled, absent, or ineligible.
+ * @property responseBody Captured response body string (or a size or deny-list placeholder), or
+ *   `null` when body capture is disabled, absent, incomplete, or ineligible.
+ */
+public class CapturedNetworkRequest
+    @JvmOverloads
+    public constructor(
+        public var url: String,
+        public var method: String? = null,
+        public var statusCode: Int? = null,
+        public var requestHeaders: MutableMap<String, String>? = null,
+        public var responseHeaders: MutableMap<String, String>? = null,
+        public var requestBody: String? = null,
+        public var responseBody: String? = null,
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is CapturedNetworkRequest) return false
+            return url == other.url &&
+                method == other.method &&
+                statusCode == other.statusCode &&
+                requestHeaders == other.requestHeaders &&
+                responseHeaders == other.responseHeaders &&
+                requestBody == other.requestBody &&
+                responseBody == other.responseBody
+        }
+
+        override fun hashCode(): Int {
+            var result = url.hashCode()
+            result = 31 * result + (method?.hashCode() ?: 0)
+            result = 31 * result + (statusCode ?: 0)
+            result = 31 * result + (requestHeaders?.hashCode() ?: 0)
+            result = 31 * result + (responseHeaders?.hashCode() ?: 0)
+            result = 31 * result + (requestBody?.hashCode() ?: 0)
+            result = 31 * result + (responseBody?.hashCode() ?: 0)
+            return result
+        }
+
+        override fun toString(): String =
+            "CapturedNetworkRequest(url=$url, method=$method, statusCode=$statusCode, " +
+                "requestHeaders=$requestHeaders, responseHeaders=$responseHeaders, " +
+                "requestBody=$requestBody, responseBody=$responseBody)"
+    }
+
 internal fun SessionReplayConfig(configure: SessionReplayConfig.Builder.() -> Unit = {}): SessionReplayConfig =
     SessionReplayConfig.Builder().apply(configure).build()
 
@@ -311,6 +372,10 @@ public class SessionReplayConfig private constructor(builder: Builder) {
     public val maskAllTextInputs: Boolean = builder.maskAllTextInputs
     public val maskAllImages: Boolean = builder.maskAllImages
     public val captureNetworkTelemetry: Boolean = builder.captureNetworkTelemetry
+    public val captureNetworkHeaders: Boolean = builder.captureNetworkHeaders
+    public val captureNetworkBodies: Boolean = builder.captureNetworkBodies
+    public val maskCapturedNetworkRequest: ((CapturedNetworkRequest) -> CapturedNetworkRequest?)? =
+        builder.maskCapturedNetworkRequest
     public val captureLogs: Boolean = builder.captureLogs
     public val captureLogcat: Boolean = builder.captureLogcat
     public val throttleDelayMs: Long = builder.throttleDelayMs
@@ -339,8 +404,50 @@ public class SessionReplayConfig private constructor(builder: Builder) {
          */
         public var maskAllImages: Boolean = true
 
-        /** Include network requests in session replay. Defaults to true. */
+        /**
+         * Include network requests in session replay (iOS and web). Defaults to true.
+         * On Android, network telemetry capture is configured on `PostHogOkHttpInterceptor` attached to your
+         * `OkHttpClient`.
+         */
         public var captureNetworkTelemetry: Boolean = true
+
+        /**
+         * Capture HTTP request and response headers on network requests recorded for session replay. Defaults
+         * to false.
+         *
+         * On Android and iOS, requires both this option and header capture in the project's remote session
+         * replay settings to be enabled, in addition to network timing capture and active session replay.
+         * Sensitive header values are replaced with `"redacted"` before [maskCapturedNetworkRequest] runs.
+         * On Android, apps still attach `PostHogOkHttpInterceptor` to their `OkHttpClient`.
+         * On web (JS and Wasm), maps to `session_recording.recordHeaders`.
+         */
+        public var captureNetworkHeaders: Boolean = false
+
+        /**
+         * Capture eligible HTTP request and response bodies (up to 1,000,000 bytes) on network requests
+         * recorded for session replay. Defaults to false.
+         *
+         * On Android and iOS, requires both this option and body capture in the project's remote session
+         * replay settings to be enabled, in addition to network timing capture and active session replay.
+         * When [maskCapturedNetworkRequest] is `null`, the underlying SDK applies its default body scrubber.
+         * On Android, apps still attach `PostHogOkHttpInterceptor` to their `OkHttpClient`.
+         * On web (JS and Wasm), maps to `session_recording.recordBody`.
+         */
+        public var captureNetworkBodies: Boolean = false
+
+        /**
+         * Optional callback to inspect, redact, or drop each network request recorded for session replay.
+         * Defaults to `null`.
+         *
+         * Runs after mandatory privacy cleaning (own-ingestion filtering, URL credential and `#fragment`
+         * removal on mobile, sensitive header redaction, body eligibility checks, host deny-list replacement,
+         * and the 1,000,000-byte cap). Setting this callback replaces the default body scrubber, and mandatory
+         * content cleaning is not re-applied to the returned value. Return the request to record it, or `null`
+         * to drop it. Uncaught exceptions are caught and drop the record without affecting the app's HTTP call.
+         * On Android, apps still attach `PostHogOkHttpInterceptor` to their `OkHttpClient`.
+         * On web (JS and Wasm), maps to `session_recording.maskCapturedNetworkRequestFn`.
+         */
+        public var maskCapturedNetworkRequest: ((CapturedNetworkRequest) -> CapturedNetworkRequest?)? = null
 
         /** Capture console logs (iOS and web). Defaults to false. */
         public var captureLogs: Boolean = false

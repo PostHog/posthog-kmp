@@ -55,11 +55,75 @@ class PostHogConfigTest {
         val config = SessionReplayConfig()
         assertEquals(true, config.maskAllTextInputs)
         assertEquals(true, config.maskAllImages)
+        assertEquals(true, config.captureNetworkTelemetry)
+        assertEquals(false, config.captureNetworkHeaders)
+        assertEquals(false, config.captureNetworkBodies)
+        assertNull(config.maskCapturedNetworkRequest)
         assertEquals(false, config.captureLogs)
         assertEquals(true, config.captureLogcat)
         assertEquals(1000L, config.throttleDelayMs)
         assertEquals(false, config.verifyScreenshotMaskAlignment)
         assertEquals(IosCaptureMethod.STANDARD, config.iosCaptureMethod)
+    }
+
+    @Test
+    fun sessionReplayNetworkPayloadOptionsArePreserved() {
+        val maskFn: (CapturedNetworkRequest) -> CapturedNetworkRequest? = { request ->
+            request.apply { requestBody = "[redacted]" }
+        }
+        val config = PostHogConfig("phc_test") {
+            sessionReplay {
+                captureNetworkTelemetry = false
+                captureNetworkHeaders = true
+                captureNetworkBodies = true
+                maskCapturedNetworkRequest = maskFn
+            }
+        }
+
+        val replay = config.sessionReplay!!
+        assertEquals(false, replay.captureNetworkTelemetry)
+        assertEquals(true, replay.captureNetworkHeaders)
+        assertEquals(true, replay.captureNetworkBodies)
+        assertSame(maskFn, replay.maskCapturedNetworkRequest)
+    }
+
+    @Test
+    fun capturedNetworkRequestDefaultsEqualityAndMutation() {
+        val minimal = CapturedNetworkRequest(url = "https://api.example.com/items")
+        assertEquals("https://api.example.com/items", minimal.url)
+        assertNull(minimal.method)
+        assertNull(minimal.statusCode)
+        assertNull(minimal.requestHeaders)
+        assertNull(minimal.responseHeaders)
+        assertNull(minimal.requestBody)
+        assertNull(minimal.responseBody)
+
+        val fullA = CapturedNetworkRequest(
+            url = "https://api.example.com/items",
+            method = "POST",
+            statusCode = 201,
+            requestHeaders = mutableMapOf("content-type" to "application/json"),
+            responseHeaders = mutableMapOf("x-request-id" to "abc"),
+            requestBody = """{"a":1}""",
+            responseBody = """{"ok":true}"""
+        )
+        val fullB = CapturedNetworkRequest(
+            url = "https://api.example.com/items",
+            method = "POST",
+            statusCode = 201,
+            requestHeaders = mutableMapOf("content-type" to "application/json"),
+            responseHeaders = mutableMapOf("x-request-id" to "abc"),
+            requestBody = """{"a":1}""",
+            responseBody = """{"ok":true}"""
+        )
+
+        assertEquals(fullA, fullB)
+        assertEquals(fullA.hashCode(), fullB.hashCode())
+        assertEquals(fullA.toString(), fullB.toString())
+
+        fullA.requestBody = null
+        fullA.requestHeaders?.set("x-custom", "1")
+        assertEquals(false, fullA == fullB)
     }
 
     @Test

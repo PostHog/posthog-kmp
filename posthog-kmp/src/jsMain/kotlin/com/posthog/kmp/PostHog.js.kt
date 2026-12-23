@@ -57,12 +57,19 @@ internal actual fun platformSetup(config: PostHogConfig, context: PostHogContext
     
     config.sessionReplay?.let { sessionConfig ->
         if (sessionConfig.enabled) {
+            options["capture_performance"] = js("{}")
+            options["capture_performance"]["network_timing"] = sessionConfig.captureNetworkTelemetry
+
             options["session_recording"] = js("{}")
             options["session_recording"]["maskAllInputs"] = sessionConfig.maskAllTextInputs
             options["session_recording"]["maskAllImages"] = sessionConfig.maskAllImages
-
-            options["session_recording"]["networkCaptureConfig"] = js("{}")
-            options["session_recording"]["networkCaptureConfig"]["recordHeaders"] = sessionConfig.captureNetworkTelemetry
+            options["session_recording"]["recordHeaders"] = sessionConfig.captureNetworkHeaders
+            options["session_recording"]["recordBody"] = sessionConfig.captureNetworkBodies
+            sessionConfig.maskCapturedNetworkRequest?.let { maskCallback ->
+                options["session_recording"]["maskCapturedNetworkRequestFn"] = { data: dynamic ->
+                    processMaskCapturedNetworkRequest(maskCallback, data)
+                }
+            }
             options["session_recording"]["captureLogs"] = sessionConfig.captureLogs
         }
     }
@@ -456,6 +463,57 @@ internal actual fun platformSetDebug(enabled: Boolean) {
 
 private fun logError(operation: String, error: Throwable) {
     console.error("[PostHog] $operation failed", error)
+}
+
+private fun processMaskCapturedNetworkRequest(
+    maskCallback: (CapturedNetworkRequest) -> CapturedNetworkRequest?,
+    data: dynamic
+): dynamic {
+    if (data == null || data == undefined) return null
+    val input = CapturedNetworkRequest(
+        url = data.name as? String ?: "",
+        method = data.method as? String,
+        statusCode = (data.status as? Number)?.toDouble()?.takeIf { it.isFinite() }?.toInt(),
+        requestHeaders = dynamicToStringMap(data.requestHeaders),
+        responseHeaders = dynamicToStringMap(data.responseHeaders),
+        requestBody = data.requestBody as? String,
+        responseBody = data.responseBody as? String
+    )
+    val masked = maskCallback(input) ?: return null
+    data.name = masked.url
+    setOrDeleteJsProperty(data, "method", masked.method)
+    setOrDeleteJsProperty(data, "status", masked.statusCode)
+    setOrDeleteJsProperty(data, "requestHeaders", masked.requestHeaders?.toJsObject())
+    setOrDeleteJsProperty(data, "responseHeaders", masked.responseHeaders?.toJsObject())
+    setOrDeleteJsProperty(data, "requestBody", masked.requestBody)
+    setOrDeleteJsProperty(data, "responseBody", masked.responseBody)
+    return data
+}
+
+private fun dynamicToStringMap(value: dynamic): MutableMap<String, String>? {
+    if (value == null || value == undefined || jsTypeOf(value) != "object") return null
+    val keys: Array<String> = js("Object.keys(value)")
+    val result = LinkedHashMap<String, String>(keys.size)
+    for (key in keys) {
+        val headerValue = value[key]
+        if (headerValue != null && !isUndefined(headerValue)) {
+            result[key] = headerValue.toString()
+        }
+    }
+    return result
+}
+
+private fun setOrDeleteJsProperty(target: dynamic, key: String, value: dynamic) {
+    if (value == null) {
+        deleteJsProperty(target, key)
+    } else {
+        target[key] = value
+    }
+}
+
+@Suppress("UNUSED_PARAMETER")
+private fun deleteJsProperty(target: dynamic, key: String) {
+    js("delete target[key]")
 }
 
 private fun processBeforeSend(config: PostHogConfig, captureResult: dynamic): dynamic {

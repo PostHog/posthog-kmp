@@ -13,6 +13,34 @@ public final class com/posthog/kmp/CaptureOptions$Builder {
 	public final fun setTimestamp (Ljava/lang/Long;)V
 }
 
+public final class com/posthog/kmp/CapturedNetworkRequest {
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/util/Map;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/util/Map;Ljava/util/Map;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/util/Map;Ljava/util/Map;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/util/Map;Ljava/util/Map;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/util/Map;Ljava/util/Map;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMethod ()Ljava/lang/String;
+	public final fun getRequestBody ()Ljava/lang/String;
+	public final fun getRequestHeaders ()Ljava/util/Map;
+	public final fun getResponseBody ()Ljava/lang/String;
+	public final fun getResponseHeaders ()Ljava/util/Map;
+	public final fun getStatusCode ()Ljava/lang/Integer;
+	public final fun getUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun setMethod (Ljava/lang/String;)V
+	public final fun setRequestBody (Ljava/lang/String;)V
+	public final fun setRequestHeaders (Ljava/util/Map;)V
+	public final fun setResponseBody (Ljava/lang/String;)V
+	public final fun setResponseHeaders (Ljava/util/Map;)V
+	public final fun setStatusCode (Ljava/lang/Integer;)V
+	public final fun setUrl (Ljava/lang/String;)V
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/posthog/kmp/ErrorTrackingConfig {
 	public final fun getAutoCapture ()Z
 	public final fun getIgnoredExceptionTypes ()Ljava/util/List;
@@ -283,11 +311,14 @@ public final class com/posthog/kmp/PostHogModels {
 public final class com/posthog/kmp/SessionReplayConfig {
 	public final fun getCaptureLogcat ()Z
 	public final fun getCaptureLogs ()Z
+	public final fun getCaptureNetworkBodies ()Z
+	public final fun getCaptureNetworkHeaders ()Z
 	public final fun getCaptureNetworkTelemetry ()Z
 	public final fun getEnabled ()Z
 	public final fun getIosCaptureMethod ()Lcom/posthog/kmp/IosCaptureMethod;
 	public final fun getMaskAllImages ()Z
 	public final fun getMaskAllTextInputs ()Z
+	public final fun getMaskCapturedNetworkRequest ()Lkotlin/jvm/functions/Function1;
 	public final fun getThrottleDelayMs ()J
 	public final fun getVerifyScreenshotMaskAlignment ()Z
 }
@@ -295,20 +326,26 @@ public final class com/posthog/kmp/SessionReplayConfig {
 public final class com/posthog/kmp/SessionReplayConfig$Builder {
 	public final fun getCaptureLogcat ()Z
 	public final fun getCaptureLogs ()Z
+	public final fun getCaptureNetworkBodies ()Z
+	public final fun getCaptureNetworkHeaders ()Z
 	public final fun getCaptureNetworkTelemetry ()Z
 	public final fun getEnabled ()Z
 	public final fun getIosCaptureMethod ()Lcom/posthog/kmp/IosCaptureMethod;
 	public final fun getMaskAllImages ()Z
 	public final fun getMaskAllTextInputs ()Z
+	public final fun getMaskCapturedNetworkRequest ()Lkotlin/jvm/functions/Function1;
 	public final fun getThrottleDelayMs ()J
 	public final fun getVerifyScreenshotMaskAlignment ()Z
 	public final fun setCaptureLogcat (Z)V
 	public final fun setCaptureLogs (Z)V
+	public final fun setCaptureNetworkBodies (Z)V
+	public final fun setCaptureNetworkHeaders (Z)V
 	public final fun setCaptureNetworkTelemetry (Z)V
 	public final fun setEnabled (Z)V
 	public final fun setIosCaptureMethod (Lcom/posthog/kmp/IosCaptureMethod;)V
 	public final fun setMaskAllImages (Z)V
 	public final fun setMaskAllTextInputs (Z)V
+	public final fun setMaskCapturedNetworkRequest (Lkotlin/jvm/functions/Function1;)V
 	public final fun setThrottleDelayMs (J)V
 	public final fun setVerifyScreenshotMaskAlignment (Z)V
 }

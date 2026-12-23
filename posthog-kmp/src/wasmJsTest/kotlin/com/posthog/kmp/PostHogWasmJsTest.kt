@@ -95,6 +95,130 @@ class PostHogWasmJsTest {
     }
 
     @Test
+    fun setupMapsNetworkCaptureOptionsWithoutLegacyNetworkCaptureConfig() {
+        for (telemetry in listOf(false, true)) {
+            for (headers in listOf(false, true)) {
+                for (bodies in listOf(false, true)) {
+                    fakePostHog = createFakePostHog()
+                    mockPostHogWasmJs = fakePostHog
+                    currentConfig = null
+
+                    PostHog.setup(
+                        PostHogConfig("phc_test") {
+                            sessionReplay {
+                                captureNetworkTelemetry = telemetry
+                                captureNetworkHeaders = headers
+                                captureNetworkBodies = bodies
+                            }
+                        },
+                        PostHogContext()
+                    )
+
+                    assertEquals(
+                        telemetry,
+                        readDeepBoolean(fakePostHog, "options", "capture_performance", "network_timing"),
+                        "telemetry=$telemetry headers=$headers bodies=$bodies"
+                    )
+                    assertEquals(
+                        headers,
+                        readDeepBoolean(fakePostHog, "options", "session_recording", "recordHeaders"),
+                        "telemetry=$telemetry headers=$headers bodies=$bodies"
+                    )
+                    assertEquals(
+                        bodies,
+                        readDeepBoolean(fakePostHog, "options", "session_recording", "recordBody"),
+                        "telemetry=$telemetry headers=$headers bodies=$bodies"
+                    )
+                    assertFalse(
+                        hasDeepJsProperty(readNestedObject(fakePostHog, "options"), "session_recording", "networkCaptureConfig"),
+                        "networkCaptureConfig is not a valid posthog-js option"
+                    )
+                    assertFalse(
+                        hasDeepJsProperty(readNestedObject(fakePostHog, "options"), "session_recording", "maskCapturedNetworkRequestFn"),
+                        "maskCapturedNetworkRequestFn must stay unset so default body scrubbing stays active"
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun setupBridgesMaskCapturedNetworkRequestFn() {
+        var observed: CapturedNetworkRequest? = null
+        PostHog.setup(
+            PostHogConfig("phc_test") {
+                sessionReplay {
+                    captureNetworkHeaders = true
+                    captureNetworkBodies = true
+                    maskCapturedNetworkRequest = { request ->
+                        observed = CapturedNetworkRequest(
+                            url = request.url,
+                            method = request.method,
+                            statusCode = request.statusCode,
+                            requestHeaders = request.requestHeaders?.toMutableMap(),
+                            responseHeaders = request.responseHeaders?.toMutableMap(),
+                            requestBody = request.requestBody,
+                            responseBody = request.responseBody
+                        )
+                        if (request.url.contains("/drop")) {
+                            null
+                        } else {
+                            request.apply {
+                                url = "https://api.example.com/redacted"
+                                requestHeaders?.set("x-masked", "yes")
+                                responseHeaders = null
+                                requestBody = """{"safe":true}"""
+                                responseBody = null
+                            }
+                        }
+                    }
+                }
+            },
+            PostHogContext()
+        )
+
+        val result = assertNotNull(invokeMaskCapturedNetworkRequest(fakePostHog))
+
+        val seen = assertNotNull(observed)
+        assertEquals("https://api.example.com/users?token=1", seen.url)
+        assertEquals("POST", seen.method)
+        assertEquals(201, seen.statusCode)
+        assertEquals<Map<String, String>?>(
+            mapOf("content-type" to "application/json", "authorization" to "redacted"),
+            seen.requestHeaders
+        )
+        assertEquals<Map<String, String>?>(mapOf("x-trace" to "abc"), seen.responseHeaders)
+        assertEquals("""{"secret":1}""", seen.requestBody)
+        assertEquals("""{"ok":true}""", seen.responseBody)
+
+        assertEquals("https://api.example.com/redacted", readJsString(result, "name"))
+        assertEquals("POST", readJsString(result, "method"))
+        assertEquals(201.0, readJsNumber(result, "status"))
+        assertEquals("resource", readJsString(result, "entryType"))
+        assertEquals(12.5, readJsNumber(result, "startTime"))
+        assertEquals("yes", readDeepJsString(result, "requestHeaders", "x-masked"))
+        assertFalse(hasJsProperty(result, "responseHeaders"))
+        assertEquals("""{"safe":true}""", readJsString(result, "requestBody"))
+        assertFalse(hasJsProperty(result, "responseBody"))
+        assertNull(invokeMaskCapturedNetworkRequestDrop(fakePostHog))
+        assertNull(invokeMaskCapturedNetworkRequestNull(fakePostHog))
+    }
+
+    @Test
+    fun maskCapturedNetworkRequestFnPropagatesExceptionsToJsCaller() {
+        PostHog.setup(
+            PostHogConfig("phc_test") {
+                sessionReplay {
+                    maskCapturedNetworkRequest = { throw IllegalStateException("boom") }
+                }
+            },
+            PostHogContext()
+        )
+
+        assertTrue(invokeMaskCapturedNetworkRequestCatchesThrow(fakePostHog))
+    }
+
+    @Test
     fun setupMapsBeforeSendToPostHogJs() {
         PostHog.setup(
             PostHogConfig("phc_test") {
@@ -530,6 +654,25 @@ private fun invokeBeforeSendWithoutDistinctId(target: PostHogJsApi): JsAny? =
 private fun invokeBeforeSendWithoutEvent(target: PostHogJsApi): JsAny? =
     js("target.options.before_send({ properties: { distinct_id: 'user-1' } })")
 private fun readJsString(target: JsAny, key: String): String = js("target[key]")
+private fun readJsNumber(target: JsAny, key: String): Double = js("target[key]")
+private fun hasJsProperty(target: JsAny, key: String): Boolean =
+    js("Object.prototype.hasOwnProperty.call(target, key)")
+private fun invokeMaskCapturedNetworkRequest(target: PostHogJsApi): JsAny? = js(
+    "target.options.session_recording.maskCapturedNetworkRequestFn({ " +
+        "name: 'https://api.example.com/users?token=1', method: 'POST', status: 201, " +
+        "entryType: 'resource', startTime: 12.5, duration: 40, isInitial: false, " +
+        "requestHeaders: { 'content-type': 'application/json', authorization: 'redacted' }, " +
+        "responseHeaders: { 'x-trace': 'abc' }, " +
+        "requestBody: '{\"secret\":1}', responseBody: '{\"ok\":true}' })"
+)
+private fun invokeMaskCapturedNetworkRequestDrop(target: PostHogJsApi): JsAny? =
+    js("target.options.session_recording.maskCapturedNetworkRequestFn({ name: 'https://api.example.com/drop', method: 'GET' })")
+private fun invokeMaskCapturedNetworkRequestNull(target: PostHogJsApi): JsAny? =
+    js("target.options.session_recording.maskCapturedNetworkRequestFn(null)")
+private fun invokeMaskCapturedNetworkRequestCatchesThrow(target: PostHogJsApi): Boolean = js(
+    "(() => { try { target.options.session_recording.maskCapturedNetworkRequestFn(" +
+        "{ name: 'https://api.example.com/boom' }); return false; } catch (e) { return true; } })()"
+)
 private fun readDeepJsString(target: JsAny, parent: String, key: String): String = js("target[parent][key]")
 private fun hasDeepJsProperty(target: JsAny, parent: String, key: String): Boolean =
     js("Object.prototype.hasOwnProperty.call(target[parent], key)")

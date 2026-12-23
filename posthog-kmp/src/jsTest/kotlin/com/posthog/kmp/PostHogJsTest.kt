@@ -681,7 +681,7 @@ class PostHogJsTest {
 }
 
 private fun stringify(value: dynamic): String = js("JSON.stringify(value)")
-private fun hasOwnProperty(target: dynamic, key: String): Boolean =
+internal fun hasOwnProperty(target: dynamic, key: String): Boolean =
     js("Object.prototype.hasOwnProperty.call(target, key)")
 private fun readNestedArrayString(target: dynamic, key: String, outerIndex: Int, innerIndex: Int): String =
     js("target[key][outerIndex][innerIndex]")
