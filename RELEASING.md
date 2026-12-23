@@ -68,7 +68,9 @@ gates every PR and push to `main`; the release publishes the approved commit.
   publishes the version already committed on `main` and creates the tag and
   GitHub release, skipping whatever already exists. Tick `skip_publish` if the
   artifacts already made it to Maven Central. It requires the same `Release`
-  environment approval.
+  environment approval. When it succeeds, it replies in the failed release's
+  Slack approval thread, or posts to the channel if it can't find that thread
+  (the thread artifact expires after 30 days).
 
 ## Failed or cancelled release
 
