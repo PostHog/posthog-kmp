@@ -2,6 +2,8 @@
 
 package com.posthog.kmp
 
+import kotlin.math.roundToLong
+
 /**
  * JavaScript implementation using the official posthog-js library.
  *
@@ -57,14 +59,20 @@ internal actual fun platformSetup(config: PostHogConfig, context: PostHogContext
     
     config.sessionReplay?.let { sessionConfig ->
         if (sessionConfig.enabled) {
-            options["capture_performance"] = js("{}")
-            options["capture_performance"]["network_timing"] = sessionConfig.captureNetworkTelemetry
+            if (sessionConfig.isCaptureNetworkTelemetrySet) {
+                options["capture_performance"] = js("{}")
+                options["capture_performance"]["network_timing"] = sessionConfig.captureNetworkTelemetry
+            }
 
             options["session_recording"] = js("{}")
             options["session_recording"]["maskAllInputs"] = sessionConfig.maskAllTextInputs
             options["session_recording"]["maskAllImages"] = sessionConfig.maskAllImages
-            options["session_recording"]["recordHeaders"] = sessionConfig.captureNetworkHeaders
-            options["session_recording"]["recordBody"] = sessionConfig.captureNetworkBodies
+            if (sessionConfig.isCaptureNetworkHeadersSet) {
+                options["session_recording"]["recordHeaders"] = sessionConfig.captureNetworkHeaders
+            }
+            if (sessionConfig.isCaptureNetworkBodiesSet) {
+                options["session_recording"]["recordBody"] = sessionConfig.captureNetworkBodies
+            }
             sessionConfig.maskCapturedNetworkRequest?.let { maskCallback ->
                 options["session_recording"]["maskCapturedNetworkRequestFn"] = { data: dynamic ->
                     processMaskCapturedNetworkRequest(maskCallback, data)
@@ -470,6 +478,9 @@ private fun processMaskCapturedNetworkRequest(
     data: dynamic
 ): dynamic {
     if (data == null || data == undefined) return null
+    val initialTimestamp = dynamicToRoundedLong(data.timestamp)
+    val initialDuration = dynamicToRoundedLong(data.duration)
+    val initialTransferSize = dynamicToRoundedLong(data.transferSize)
     val input = CapturedNetworkRequest(
         url = data.name as? String ?: "",
         method = data.method as? String,
@@ -477,7 +488,10 @@ private fun processMaskCapturedNetworkRequest(
         requestHeaders = dynamicToStringMap(data.requestHeaders),
         responseHeaders = dynamicToStringMap(data.responseHeaders),
         requestBody = data.requestBody as? String,
-        responseBody = data.responseBody as? String
+        responseBody = data.responseBody as? String,
+        timestamp = initialTimestamp,
+        duration = initialDuration,
+        transferSize = initialTransferSize
     )
     val masked = maskCallback(input) ?: return null
     data.name = masked.url
@@ -487,8 +501,22 @@ private fun processMaskCapturedNetworkRequest(
     setOrDeleteJsProperty(data, "responseHeaders", masked.responseHeaders?.toJsObject())
     setOrDeleteJsProperty(data, "requestBody", masked.requestBody)
     setOrDeleteJsProperty(data, "responseBody", masked.responseBody)
+    masked.timestamp?.let {
+        if (it != initialTimestamp) {
+            data.timestamp = it.toDouble()
+        }
+    }
+    if (masked.duration != initialDuration) {
+        setOrDeleteJsProperty(data, "duration", masked.duration?.toDouble())
+    }
+    if (masked.transferSize != initialTransferSize) {
+        setOrDeleteJsProperty(data, "transferSize", masked.transferSize?.toDouble())
+    }
     return data
 }
+
+private fun dynamicToRoundedLong(value: dynamic): Long? =
+    (value as? Number)?.toDouble()?.takeIf { it.isFinite() }?.roundToLong()
 
 private fun dynamicToStringMap(value: dynamic): MutableMap<String, String>? {
     if (!isPlainJsObject(value)) return null

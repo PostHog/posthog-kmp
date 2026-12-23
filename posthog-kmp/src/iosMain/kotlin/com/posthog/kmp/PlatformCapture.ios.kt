@@ -9,6 +9,7 @@ import kotlin.concurrent.atomics.AtomicBoolean
 import platform.Foundation.NSLog
 import platform.Foundation.NSNumber
 import platform.Foundation.numberWithInt
+import platform.Foundation.numberWithLongLong
 import swiftPMImport.com.posthog.posthog.kmp.PostHogCapturedNetworkRequest as NativeCapturedNetworkRequest
 import swiftPMImport.com.posthog.posthog.kmp.PostHogConfig as NativePostHogConfig
 import swiftPMImport.com.posthog.posthog.kmp.PostHogSessionReplayCaptureMethodGpu
@@ -61,7 +62,10 @@ private fun processMaskCapturedNetworkRequest(
             requestHeaders = nativeRequest.requestHeaders.toStringMutableMap(),
             responseHeaders = nativeRequest.responseHeaders.toStringMutableMap(),
             requestBody = nativeRequest.requestBody,
-            responseBody = nativeRequest.responseBody
+            responseBody = nativeRequest.responseBody,
+            timestamp = nativeRequest.timestamp,
+            duration = nativeRequest.duration?.longLongValue,
+            transferSize = nativeRequest.transferSize?.longLongValue
         )
         val masked = maskCallback(kmpRequest) ?: return null
         nativeRequest.url = masked.url
@@ -71,6 +75,9 @@ private fun processMaskCapturedNetworkRequest(
         nativeRequest.responseHeaders = masked.responseHeaders?.let { HashMap<Any?, Any?>(it) }
         nativeRequest.requestBody = masked.requestBody
         nativeRequest.responseBody = masked.responseBody
+        masked.timestamp?.let { nativeRequest.timestamp = it }
+        nativeRequest.duration = masked.duration?.let { NSNumber.numberWithLongLong(it) }
+        nativeRequest.transferSize = masked.transferSize?.let { NSNumber.numberWithLongLong(it) }
         nativeRequest
     } catch (error: Throwable) {
         if (debug && failureLogged.compareAndSet(expectedValue = false, newValue = true)) {

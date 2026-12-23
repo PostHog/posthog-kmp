@@ -50,6 +50,18 @@ class PostHogJsSessionReplayTest {
     }
 
     @Test
+    fun setupOmitsUnsetNetworkCaptureOptionsSoProjectSettingsControlThem() {
+        val options = setupAndCaptureOptions {}
+        val recording = options["session_recording"]
+
+        assertFalse(hasOwnProperty(options, "capture_performance"))
+        assertFalse(hasOwnProperty(recording, "recordHeaders"))
+        assertFalse(hasOwnProperty(recording, "recordBody"))
+        assertFalse(hasOwnProperty(recording, "networkCaptureConfig"))
+        assertFalse(hasOwnProperty(recording, "maskCapturedNetworkRequestFn"))
+    }
+
+    @Test
     fun setupMapsNetworkCaptureOptionsWithoutLegacyNetworkCaptureConfig() {
         for (telemetry in listOf(false, true)) {
             for (headers in listOf(false, true)) {
@@ -103,7 +115,10 @@ class PostHogJsSessionReplayTest {
                     requestHeaders = request.requestHeaders?.toMutableMap(),
                     responseHeaders = request.responseHeaders?.toMutableMap(),
                     requestBody = request.requestBody,
-                    responseBody = request.responseBody
+                    responseBody = request.responseBody,
+                    timestamp = request.timestamp,
+                    duration = request.duration,
+                    transferSize = request.transferSize
                 )
                 request.apply {
                     url = "https://api.example.com/redacted"
@@ -120,7 +135,8 @@ class PostHogJsSessionReplayTest {
 
         val jsEntry = js(
             "({ name: 'https://api.example.com/users?token=1', method: 'POST', status: 201, " +
-                "entryType: 'resource', startTime: 12.5, duration: 40, isInitial: false, " +
+                "entryType: 'resource', startTime: 12.5, timestamp: 1760000000000, duration: 40.75, " +
+                "transferSize: 512, isInitial: false, " +
                 "requestHeaders: { 'content-type': 'application/json', authorization: 'redacted' }, " +
                 "responseHeaders: { 'x-trace': 'abc' }, " +
                 "requestBody: '{\"secret\":1}', responseBody: '{\"ok\":true}' })"
@@ -138,13 +154,18 @@ class PostHogJsSessionReplayTest {
         assertEquals<Map<String, String>?>(mapOf("x-trace" to "abc"), seen.responseHeaders)
         assertEquals("""{"secret":1}""", seen.requestBody)
         assertEquals("""{"ok":true}""", seen.responseBody)
+        assertEquals(1_760_000_000_000L, seen.timestamp)
+        assertEquals(41L, seen.duration)
+        assertEquals(512L, seen.transferSize)
 
         assertEquals("https://api.example.com/redacted", result.name as String)
         assertEquals("POST", result.method as String)
         assertEquals(201, result.status as Int)
         assertEquals("resource", result.entryType as String)
         assertEquals(12.5, result.startTime as Double)
-        assertEquals(40, result.duration as Int)
+        assertEquals(1_760_000_000_000.0, result.timestamp as Double)
+        assertEquals(40.75, result.duration as Double, "untouched fractional duration must be preserved verbatim")
+        assertEquals(512.0, result.transferSize as Double)
         assertEquals("yes", result.requestHeaders["x-masked"] as String)
         assertFalse(hasOwnProperty(result, "responseHeaders"))
         assertEquals("""{"safe":true}""", result.requestBody as String)
@@ -153,9 +174,51 @@ class PostHogJsSessionReplayTest {
     }
 
     @Test
+    fun maskCapturedNetworkRequestFnMutatesAndClearsTimingFields() {
+        val mutateOptions = setupAndCaptureOptions {
+            maskCapturedNetworkRequest = { request ->
+                request.apply {
+                    timestamp = 1_760_000_000_500L
+                    duration = 250L
+                    transferSize = 1024L
+                }
+            }
+        }
+        val mutateFn = mutateOptions["session_recording"]["maskCapturedNetworkRequestFn"]
+        val mutated = mutateFn(
+            js("({ name: 'https://api.example.com/a', timestamp: 1760000000000, duration: 40.75, transferSize: 512 })")
+        )
+        assertEquals("number", jsTypeOf(mutated.timestamp))
+        assertEquals("number", jsTypeOf(mutated.duration))
+        assertEquals("number", jsTypeOf(mutated.transferSize))
+        assertEquals(1_760_000_000_500.0, mutated.timestamp as Double)
+        assertEquals(250.0, mutated.duration as Double)
+        assertEquals(1024.0, mutated.transferSize as Double)
+
+        val clearOptions = setupAndCaptureOptions {
+            maskCapturedNetworkRequest = { request ->
+                request.apply {
+                    timestamp = null
+                    duration = null
+                    transferSize = null
+                }
+            }
+        }
+        val clearFn = clearOptions["session_recording"]["maskCapturedNetworkRequestFn"]
+        val cleared = clearFn(
+            js("({ name: 'https://api.example.com/b', timestamp: 1760000000000, duration: 40.75, transferSize: 512 })")
+        )
+        assertEquals(1_760_000_000_000.0, cleared.timestamp as Double, "clearing timestamp to null must keep original")
+        assertFalse(hasOwnProperty(cleared, "duration"))
+        assertFalse(hasOwnProperty(cleared, "transferSize"))
+    }
+
+    @Test
     fun maskCapturedNetworkRequestFnDropsOnNullAndHandlesInitialEntries() {
+        var lastObserved: CapturedNetworkRequest? = null
         val options = setupAndCaptureOptions {
             maskCapturedNetworkRequest = { request ->
+                lastObserved = request
                 if (request.url.contains("/drop")) null else request
             }
         }
@@ -171,9 +234,16 @@ class PostHogJsSessionReplayTest {
         assertFalse(hasOwnProperty(kept, "status"))
 
         val edgeEntry = js(
-            "({ name: 'https://api.example.com/edge', method: 'GET', status: NaN, requestHeaders: ['not-a-map'] })"
+            "({ name: 'https://api.example.com/edge', method: 'GET', status: NaN, " +
+                "requestHeaders: ['not-a-map'], timestamp: NaN, duration: Infinity, transferSize: -Infinity })"
         )
         val edgeMasked = maskFn(edgeEntry)
+        val edgeObserved = assertNotNull(lastObserved)
+        assertNull(edgeObserved.statusCode)
+        assertNull(edgeObserved.requestHeaders)
+        assertNull(edgeObserved.timestamp)
+        assertNull(edgeObserved.duration)
+        assertNull(edgeObserved.transferSize)
         assertFalse(hasOwnProperty(edgeMasked, "status"))
         assertFalse(hasOwnProperty(edgeMasked, "requestHeaders"))
     }

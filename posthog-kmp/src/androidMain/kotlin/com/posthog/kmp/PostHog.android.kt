@@ -18,11 +18,22 @@ internal actual fun platformSetup(config: PostHogConfig, context: PostHogContext
     if (application == null) {
         androidWarningLogger(MISSING_APPLICATION_WARNING)
         // Stop an instance from an earlier setup too, so the SDK is disabled as the warning says.
-        postHogInstance?.close()
+        val previous = postHogInstance
         postHogInstance = null
+        postHogNetworkBinding = null
+        previous?.close()
         return
     }
-    postHogInstance = PostHogAndroid.with(application, config.toAndroidConfig())
+    val previous = postHogInstance
+    postHogInstance = null
+    postHogNetworkBinding = null
+    previous?.close()
+    val instance = PostHogAndroid.with(application, config.toAndroidConfig())
+    postHogNetworkBinding = PostHogNetworkBinding(
+        instance = instance,
+        captureNetworkTelemetry = config.sessionReplay?.captureNetworkTelemetry != false,
+    )
+    postHogInstance = instance
 }
 
 internal fun PostHogConfig.toAndroidConfig(): PostHogAndroidConfig {
@@ -80,7 +91,10 @@ private fun ((CapturedNetworkRequest) -> CapturedNetworkRequest?).toAndroidMaskC
         requestHeaders = nativeRequest.requestHeaders?.toMutableMap(),
         responseHeaders = nativeRequest.responseHeaders?.toMutableMap(),
         requestBody = nativeRequest.requestBody,
-        responseBody = nativeRequest.responseBody
+        responseBody = nativeRequest.responseBody,
+        timestamp = nativeRequest.timestamp,
+        duration = nativeRequest.duration,
+        transferSize = nativeRequest.transferSize
     )
     val masked = this(kmpRequest) ?: return@PostHogMaskCapturedNetworkRequest null
     nativeRequest.apply {
@@ -91,5 +105,8 @@ private fun ((CapturedNetworkRequest) -> CapturedNetworkRequest?).toAndroidMaskC
         responseHeaders = masked.responseHeaders?.toMutableMap()
         requestBody = masked.requestBody
         responseBody = masked.responseBody
+        masked.timestamp?.let { timestamp = it }
+        masked.duration?.let { duration = it }
+        transferSize = masked.transferSize
     }
 }

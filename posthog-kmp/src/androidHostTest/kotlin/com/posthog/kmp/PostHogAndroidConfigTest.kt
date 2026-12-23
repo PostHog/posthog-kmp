@@ -81,15 +81,7 @@ class PostHogAndroidConfigTest {
                 captureNetworkHeaders = true
                 captureNetworkBodies = true
                 maskCapturedNetworkRequest = { request ->
-                    observed = CapturedNetworkRequest(
-                        url = request.url,
-                        method = request.method,
-                        statusCode = request.statusCode,
-                        requestHeaders = request.requestHeaders?.toMutableMap(),
-                        responseHeaders = request.responseHeaders?.toMutableMap(),
-                        requestBody = request.requestBody,
-                        responseBody = request.responseBody
-                    )
+                    observed = copyCapturedNetworkRequest(request)
                     if (request.url.contains("/drop")) {
                         null
                     } else {
@@ -101,6 +93,9 @@ class PostHogAndroidConfigTest {
                             responseHeaders = null
                             requestBody = """{"safe":true}"""
                             responseBody = null
+                            timestamp = 1_760_000_000_500L
+                            duration = 250L
+                            transferSize = 1024L
                         }
                     }
                 }
@@ -122,17 +117,21 @@ class PostHogAndroidConfigTest {
         )
 
         val result = assertNotNull(nativeCallback.mask(input))
-        val seen = assertNotNull(observed)
-        assertEquals("https://api.example.com/items", seen.url)
-        assertEquals("POST", seen.method)
-        assertEquals(201, seen.statusCode)
-        assertEquals<Map<String, String>?>(
-            mapOf("content-type" to "application/json", "authorization" to "redacted"),
-            seen.requestHeaders
+        assertEquals(
+            CapturedNetworkRequest(
+                url = "https://api.example.com/items",
+                method = "POST",
+                statusCode = 201,
+                requestHeaders = mutableMapOf("content-type" to "application/json", "authorization" to "redacted"),
+                responseHeaders = mutableMapOf("x-trace" to "abc"),
+                requestBody = """{"secret":1}""",
+                responseBody = """{"ok":true}""",
+                timestamp = 1_760_000_000_000L,
+                duration = 120L,
+                transferSize = 512L
+            ),
+            observed
         )
-        assertEquals<Map<String, String>?>(mapOf("x-trace" to "abc"), seen.responseHeaders)
-        assertEquals("""{"secret":1}""", seen.requestBody)
-        assertEquals("""{"ok":true}""", seen.responseBody)
 
         assertEquals("https://api.example.com/redacted", result.url)
         assertEquals("PUT", result.method)
@@ -144,14 +143,59 @@ class PostHogAndroidConfigTest {
         assertNull(result.responseHeaders)
         assertEquals("""{"safe":true}""", result.requestBody)
         assertNull(result.responseBody)
-        assertEquals(1_760_000_000_000L, result.timestamp)
-        assertEquals(120L, result.duration)
-        assertEquals(512L, result.transferSize)
+        assertEquals(1_760_000_000_500L, result.timestamp)
+        assertEquals(250L, result.duration)
+        assertEquals(1024L, result.transferSize)
 
         val dropped = nativeCallback.mask(
             PostHogCapturedNetworkRequest(url = "https://api.example.com/drop", method = "GET")
         )
         assertNull(dropped)
+    }
+
+    private fun copyCapturedNetworkRequest(request: CapturedNetworkRequest): CapturedNetworkRequest =
+        CapturedNetworkRequest(
+            url = request.url,
+            method = request.method,
+            statusCode = request.statusCode,
+            requestHeaders = request.requestHeaders?.toMutableMap(),
+            responseHeaders = request.responseHeaders?.toMutableMap(),
+            requestBody = request.requestBody,
+            responseBody = request.responseBody,
+            timestamp = request.timestamp,
+            duration = request.duration,
+            transferSize = request.transferSize
+        )
+
+    @Test
+    fun maskCapturedNetworkRequestPreservesNullTimestampAndDurationAndClearsTransferSize() {
+        val nativeConfig = PostHogConfig("phc_test") {
+            sessionReplay {
+                maskCapturedNetworkRequest = { request ->
+                    request.apply {
+                        method = null
+                        timestamp = null
+                        duration = null
+                        transferSize = null
+                    }
+                }
+            }
+        }.toAndroidConfig()
+
+        val nativeCallback = assertNotNull(nativeConfig.sessionReplayConfig.maskCapturedNetworkRequest)
+        val input = PostHogCapturedNetworkRequest(
+            url = "https://api.example.com/items",
+            method = "POST",
+            timestamp = 1_760_000_000_000L,
+            duration = 120L,
+            transferSize = 512L
+        )
+
+        val result = assertNotNull(nativeCallback.mask(input))
+        assertEquals("POST", result.method)
+        assertEquals(1_760_000_000_000L, result.timestamp)
+        assertEquals(120L, result.duration)
+        assertNull(result.transferSize)
     }
 
     @Test

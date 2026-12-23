@@ -95,6 +95,23 @@ class PostHogWasmJsTest {
     }
 
     @Test
+    fun setupOmitsUnsetNetworkCaptureOptionsSoProjectSettingsControlThem() {
+        PostHog.setup(
+            PostHogConfig("phc_test") {
+                sessionReplay {}
+            },
+            PostHogContext()
+        )
+
+        val options = readNestedObject(fakePostHog, "options")
+        assertFalse(hasJsProperty(options, "capture_performance"))
+        assertFalse(hasDeepJsProperty(options, "session_recording", "recordHeaders"))
+        assertFalse(hasDeepJsProperty(options, "session_recording", "recordBody"))
+        assertFalse(hasDeepJsProperty(options, "session_recording", "networkCaptureConfig"))
+        assertFalse(hasDeepJsProperty(options, "session_recording", "maskCapturedNetworkRequestFn"))
+    }
+
+    @Test
     fun setupMapsNetworkCaptureOptionsWithoutLegacyNetworkCaptureConfig() {
         for (telemetry in listOf(false, true)) {
             for (headers in listOf(false, true)) {
@@ -158,7 +175,10 @@ class PostHogWasmJsTest {
                             requestHeaders = request.requestHeaders?.toMutableMap(),
                             responseHeaders = request.responseHeaders?.toMutableMap(),
                             requestBody = request.requestBody,
-                            responseBody = request.responseBody
+                            responseBody = request.responseBody,
+                            timestamp = request.timestamp,
+                            duration = request.duration,
+                            transferSize = request.transferSize
                         )
                         if (request.url.contains("/drop")) {
                             null
@@ -190,12 +210,18 @@ class PostHogWasmJsTest {
         assertEquals<Map<String, String>?>(mapOf("x-trace" to "abc"), seen.responseHeaders)
         assertEquals("""{"secret":1}""", seen.requestBody)
         assertEquals("""{"ok":true}""", seen.responseBody)
+        assertEquals(1_760_000_000_000L, seen.timestamp)
+        assertEquals(41L, seen.duration)
+        assertEquals(512L, seen.transferSize)
 
         assertEquals("https://api.example.com/redacted", readJsString(result, "name"))
         assertEquals("POST", readJsString(result, "method"))
         assertEquals(201.0, readJsNumber(result, "status"))
         assertEquals("resource", readJsString(result, "entryType"))
         assertEquals(12.5, readJsNumber(result, "startTime"))
+        assertEquals(1_760_000_000_000.0, readJsNumber(result, "timestamp"))
+        assertEquals(40.75, readJsNumber(result, "duration"), "untouched fractional duration must be preserved verbatim")
+        assertEquals(512.0, readJsNumber(result, "transferSize"))
         assertEquals("yes", readDeepJsString(result, "requestHeaders", "x-masked"))
         assertFalse(hasJsProperty(result, "responseHeaders"))
         assertEquals("""{"safe":true}""", readJsString(result, "requestBody"))
@@ -204,11 +230,64 @@ class PostHogWasmJsTest {
         assertNull(invokeMaskCapturedNetworkRequestNull(fakePostHog))
 
         val initial = assertNotNull(invokeMaskCapturedNetworkRequestInitial(fakePostHog))
+        val initialObserved = assertNotNull(observed)
+        assertNull(initialObserved.statusCode)
+        assertNull(initialObserved.requestHeaders)
+        assertNull(initialObserved.timestamp)
+        assertNull(initialObserved.duration)
+        assertNull(initialObserved.transferSize)
         assertEquals("https://api.example.com/redacted", readJsString(initial, "name"))
         assertTrue(readJsBoolean(initial, "isInitial"))
         assertFalse(hasJsProperty(initial, "method"))
         assertFalse(hasJsProperty(initial, "status"))
         assertFalse(hasJsProperty(initial, "requestHeaders"))
+    }
+
+    @Test
+    fun maskCapturedNetworkRequestFnMutatesAndClearsTimingFields() {
+        PostHog.setup(
+            PostHogConfig("phc_test") {
+                sessionReplay {
+                    maskCapturedNetworkRequest = { request ->
+                        request.apply {
+                            timestamp = 1_760_000_000_500L
+                            duration = 250L
+                            transferSize = 1024L
+                        }
+                    }
+                }
+            },
+            PostHogContext()
+        )
+        val mutated = assertNotNull(invokeMaskCapturedNetworkRequest(fakePostHog))
+        assertEquals("number", jsPropertyTypeOf(mutated, "timestamp"))
+        assertEquals("number", jsPropertyTypeOf(mutated, "duration"))
+        assertEquals("number", jsPropertyTypeOf(mutated, "transferSize"))
+        assertEquals(1_760_000_000_500.0, readJsNumber(mutated, "timestamp"))
+        assertEquals(250.0, readJsNumber(mutated, "duration"))
+        assertEquals(1024.0, readJsNumber(mutated, "transferSize"))
+
+        fakePostHog = createFakePostHog()
+        mockPostHogWasmJs = fakePostHog
+        currentConfig = null
+        PostHog.setup(
+            PostHogConfig("phc_test") {
+                sessionReplay {
+                    maskCapturedNetworkRequest = { request ->
+                        request.apply {
+                            timestamp = null
+                            duration = null
+                            transferSize = null
+                        }
+                    }
+                }
+            },
+            PostHogContext()
+        )
+        val cleared = assertNotNull(invokeMaskCapturedNetworkRequest(fakePostHog))
+        assertEquals(1_760_000_000_000.0, readJsNumber(cleared, "timestamp"))
+        assertFalse(hasJsProperty(cleared, "duration"))
+        assertFalse(hasJsProperty(cleared, "transferSize"))
     }
 
     @Test
@@ -663,12 +742,14 @@ private fun invokeBeforeSendWithoutEvent(target: PostHogJsApi): JsAny? =
 private fun readJsString(target: JsAny, key: String): String = js("target[key]")
 private fun readJsBoolean(target: JsAny, key: String): Boolean = js("target[key]")
 private fun readJsNumber(target: JsAny, key: String): Double = js("target[key]")
+private fun jsPropertyTypeOf(target: JsAny, key: String): String = js("typeof target[key]")
 private fun hasJsProperty(target: JsAny, key: String): Boolean =
     js("Object.prototype.hasOwnProperty.call(target, key)")
 private fun invokeMaskCapturedNetworkRequest(target: PostHogJsApi): JsAny? = js(
     "target.options.session_recording.maskCapturedNetworkRequestFn({ " +
         "name: 'https://api.example.com/users?token=1', method: 'POST', status: 201, " +
-        "entryType: 'resource', startTime: 12.5, duration: 40, isInitial: false, " +
+        "entryType: 'resource', startTime: 12.5, timestamp: 1760000000000, duration: 40.75, " +
+        "transferSize: 512, isInitial: false, " +
         "requestHeaders: { 'content-type': 'application/json', authorization: 'redacted' }, " +
         "responseHeaders: { 'x-trace': 'abc' }, " +
         "requestBody: '{\"secret\":1}', responseBody: '{\"ok\":true}' })"
@@ -680,7 +761,7 @@ private fun invokeMaskCapturedNetworkRequestNull(target: PostHogJsApi): JsAny? =
 private fun invokeMaskCapturedNetworkRequestInitial(target: PostHogJsApi): JsAny? = js(
     "target.options.session_recording.maskCapturedNetworkRequestFn(" +
         "{ name: 'https://api.example.com/init', entryType: 'navigation', isInitial: true, " +
-        "status: NaN, requestHeaders: ['not-a-map'] })"
+        "status: NaN, requestHeaders: ['not-a-map'], timestamp: NaN, duration: Infinity, transferSize: -Infinity })"
 )
 private fun invokeMaskCapturedNetworkRequestCatchesThrow(target: PostHogJsApi): Boolean = js(
     "(() => { try { target.options.session_recording.maskCapturedNetworkRequestFn(" +

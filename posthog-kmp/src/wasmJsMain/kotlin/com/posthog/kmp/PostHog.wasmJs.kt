@@ -3,6 +3,8 @@
 
 package com.posthog.kmp
 
+import kotlin.math.roundToLong
+
 /** Kotlin/Wasm implementation backed by the official posthog-js package. */
 
 internal var mockPostHogWasmJs: PostHogJsApi? = null
@@ -57,15 +59,21 @@ private fun PersonProfiles.postHogValue(): String = when (this) {
 }
 
 private fun configureSessionRecording(options: JsAny, config: SessionReplayConfig) {
-    val capturePerformance = createJsObject()
-    setJsProperty(capturePerformance, "network_timing", config.captureNetworkTelemetry.toJsBoolean())
-    setJsProperty(options, "capture_performance", capturePerformance)
+    if (config.isCaptureNetworkTelemetrySet) {
+        val capturePerformance = createJsObject()
+        setJsProperty(capturePerformance, "network_timing", config.captureNetworkTelemetry.toJsBoolean())
+        setJsProperty(options, "capture_performance", capturePerformance)
+    }
 
     val sessionRecording = createJsObject()
     setJsProperty(sessionRecording, "maskAllInputs", config.maskAllTextInputs.toJsBoolean())
     setJsProperty(sessionRecording, "maskAllImages", config.maskAllImages.toJsBoolean())
-    setJsProperty(sessionRecording, "recordHeaders", config.captureNetworkHeaders.toJsBoolean())
-    setJsProperty(sessionRecording, "recordBody", config.captureNetworkBodies.toJsBoolean())
+    if (config.isCaptureNetworkHeadersSet) {
+        setJsProperty(sessionRecording, "recordHeaders", config.captureNetworkHeaders.toJsBoolean())
+    }
+    if (config.isCaptureNetworkBodiesSet) {
+        setJsProperty(sessionRecording, "recordBody", config.captureNetworkBodies.toJsBoolean())
+    }
     config.maskCapturedNetworkRequest?.let { maskCallback ->
         setMaskCapturedNetworkRequestCallback(sessionRecording) { data ->
             processMaskCapturedNetworkRequest(maskCallback, data)
@@ -344,6 +352,9 @@ private fun processMaskCapturedNetworkRequest(
     data: JsAny?
 ): JsAny? {
     data ?: return null
+    val initialTimestamp = getJsRoundedLongProperty(data, "timestamp")
+    val initialDuration = getJsRoundedLongProperty(data, "duration")
+    val initialTransferSize = getJsRoundedLongProperty(data, "transferSize")
     val input = CapturedNetworkRequest(
         url = getJsStringProperty(data, "name") ?: "",
         method = getJsStringProperty(data, "method"),
@@ -355,7 +366,10 @@ private fun processMaskCapturedNetworkRequest(
         requestHeaders = getJsStringMapProperty(data, "requestHeaders"),
         responseHeaders = getJsStringMapProperty(data, "responseHeaders"),
         requestBody = getJsStringProperty(data, "requestBody"),
-        responseBody = getJsStringProperty(data, "responseBody")
+        responseBody = getJsStringProperty(data, "responseBody"),
+        timestamp = initialTimestamp,
+        duration = initialDuration,
+        transferSize = initialTransferSize
     )
     val masked = maskCallback(input) ?: return null
     setJsProperty(data, "name", masked.url.toJsString())
@@ -365,8 +379,22 @@ private fun processMaskCapturedNetworkRequest(
     setOrDeleteJsProperty(data, "responseHeaders", masked.responseHeaders?.toJsObject())
     setOrDeleteJsProperty(data, "requestBody", masked.requestBody?.toJsString())
     setOrDeleteJsProperty(data, "responseBody", masked.responseBody?.toJsString())
+    masked.timestamp?.let {
+        if (it != initialTimestamp) {
+            setJsProperty(data, "timestamp", numberToJsAny(it.toDouble()))
+        }
+    }
+    if (masked.duration != initialDuration) {
+        setOrDeleteJsProperty(data, "duration", masked.duration?.let { numberToJsAny(it.toDouble()) })
+    }
+    if (masked.transferSize != initialTransferSize) {
+        setOrDeleteJsProperty(data, "transferSize", masked.transferSize?.let { numberToJsAny(it.toDouble()) })
+    }
     return data
 }
+
+private fun getJsRoundedLongProperty(target: JsAny, key: String): Long? =
+    getJsProperty(target, key)?.takeIf { isJsNumber(it) }?.toKotlinDouble()?.takeIf { it.isFinite() }?.roundToLong()
 
 private fun getJsStringProperty(target: JsAny, key: String): String? =
     getJsProperty(target, key)?.takeIf { isJsString(it) }?.toKotlinString()

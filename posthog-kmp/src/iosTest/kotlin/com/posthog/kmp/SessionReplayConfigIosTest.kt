@@ -5,6 +5,7 @@ package com.posthog.kmp
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.Foundation.NSNumber
 import platform.Foundation.numberWithInt
+import platform.Foundation.numberWithLongLong
 import swiftPMImport.com.posthog.posthog.kmp.PostHogCapturedNetworkRequest as NativeCapturedNetworkRequest
 import swiftPMImport.com.posthog.posthog.kmp.PostHogConfig as NativePostHogConfig
 import swiftPMImport.com.posthog.posthog.kmp.PostHogSessionReplayCaptureMethodGpu
@@ -98,7 +99,10 @@ class SessionReplayConfigIosTest {
                         requestHeaders = request.requestHeaders?.toMutableMap(),
                         responseHeaders = request.responseHeaders?.toMutableMap(),
                         requestBody = request.requestBody,
-                        responseBody = request.responseBody
+                        responseBody = request.responseBody,
+                        timestamp = request.timestamp,
+                        duration = request.duration,
+                        transferSize = request.transferSize
                     )
                     request.apply {
                         url = "https://api.example.com/redacted"
@@ -108,6 +112,9 @@ class SessionReplayConfigIosTest {
                         responseHeaders = null
                         requestBody = """{"safe":true}"""
                         responseBody = null
+                        timestamp = 1_760_000_000_500L
+                        duration = 250L
+                        transferSize = 1024L
                     }
                 }
             }
@@ -121,7 +128,10 @@ class SessionReplayConfigIosTest {
             requestHeaders = mapOf<Any?, Any?>("content-type" to "application/json", "authorization" to "redacted"),
             responseHeaders = mapOf<Any?, Any?>("x-trace" to "abc"),
             requestBody = """{"secret":1}""",
-            responseBody = """{"ok":true}"""
+            responseBody = """{"ok":true}""",
+            timestamp = 1_760_000_000_000L,
+            duration = NSNumber.numberWithLongLong(120L),
+            transferSize = NSNumber.numberWithLongLong(512L)
         )
 
         val result = assertNotNull(callback(input))
@@ -136,6 +146,9 @@ class SessionReplayConfigIosTest {
         assertEquals<Map<String, String>?>(mapOf("x-trace" to "abc"), seen.responseHeaders)
         assertEquals("""{"secret":1}""", seen.requestBody)
         assertEquals("""{"ok":true}""", seen.responseBody)
+        assertEquals(1_760_000_000_000L, seen.timestamp)
+        assertEquals(120L, seen.duration)
+        assertEquals(512L, seen.transferSize)
 
         assertEquals("https://api.example.com/redacted", result.url)
         assertEquals("PUT", result.method)
@@ -147,6 +160,42 @@ class SessionReplayConfigIosTest {
         assertNull(result.responseHeaders)
         assertEquals("""{"safe":true}""", result.requestBody)
         assertNull(result.responseBody)
+        assertEquals(1_760_000_000_500L, result.timestamp)
+        assertEquals(250L, result.duration?.longLongValue)
+        assertEquals(1024L, result.transferSize?.longLongValue)
+    }
+
+    @Test
+    fun testMaskCapturedNetworkRequestPreservesNullTimestampAndClearsDurationAndTransferSize() {
+        val native = nativeConfigFor(
+            SessionReplayConfig {
+                maskCapturedNetworkRequest = { request ->
+                    request.apply {
+                        timestamp = null
+                        duration = null
+                        transferSize = null
+                    }
+                }
+            }
+        )
+        val callback = assertNotNull(native.sessionReplayConfig.maskCapturedNetworkRequest)
+        val input = NativeCapturedNetworkRequest(
+            url = "https://api.example.com/items",
+            method = "GET",
+            statusCode = NSNumber.numberWithInt(200),
+            requestHeaders = null,
+            responseHeaders = null,
+            requestBody = null,
+            responseBody = null,
+            timestamp = 1_760_000_000_000L,
+            duration = NSNumber.numberWithLongLong(75L),
+            transferSize = NSNumber.numberWithLongLong(384L)
+        )
+
+        val result = assertNotNull(callback(input))
+        assertEquals(1_760_000_000_000L, result.timestamp)
+        assertNull(result.duration)
+        assertNull(result.transferSize)
     }
 
     @Test
@@ -178,7 +227,10 @@ class SessionReplayConfigIosTest {
         requestHeaders = null,
         responseHeaders = null,
         requestBody = null,
-        responseBody = null
+        responseBody = null,
+        timestamp = 0L,
+        duration = null,
+        transferSize = null
     )
 
     @Test

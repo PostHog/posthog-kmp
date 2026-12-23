@@ -11,6 +11,7 @@ posthog-android = "4.6.0"
 posthog-android-gradle-plugin = "1.9.0"
 # Pure-JVM core that posthog-android is built on (versioned independently of posthog-android)
 posthog-core = "7.6.0"
+okhttp = "4.12.1"
 okio = "3.18.2"
 posthog-ios = "4.8.0"
 posthog-js = "1.458.4"
@@ -37,6 +38,7 @@ kotlin-stdlib = { group = "org.jetbrains.kotlin", name = "kotlin-stdlib", versio
 # PostHog SDKs
 posthog-android = { group = "com.posthog", name = "posthog-android", version.ref = "posthog-android" }
 posthog-core = { group = "com.posthog", name = "posthog", version.ref = "posthog-core" }
+okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 okio-jvm = { group = "com.squareup.okio", name = "okio-jvm", version.ref = "okio" }
 
 # Testing

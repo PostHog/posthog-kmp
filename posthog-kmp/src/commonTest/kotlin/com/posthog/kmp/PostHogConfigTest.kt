@@ -64,6 +64,28 @@ class PostHogConfigTest {
         assertEquals(1000L, config.throttleDelayMs)
         assertEquals(false, config.verifyScreenshotMaskAlignment)
         assertEquals(IosCaptureMethod.STANDARD, config.iosCaptureMethod)
+        assertEquals(false, config.isCaptureNetworkTelemetrySet)
+        assertEquals(false, config.isCaptureNetworkHeadersSet)
+        assertEquals(false, config.isCaptureNetworkBodiesSet)
+    }
+
+    @Test
+    fun sessionReplayTracksExplicitNetworkCaptureAssignmentsEvenWhenSetToDefaults() {
+        val config = PostHogConfig("phc_test") {
+            sessionReplay {
+                captureNetworkTelemetry = true
+                captureNetworkHeaders = false
+                captureNetworkBodies = false
+            }
+        }
+
+        val replay = config.sessionReplay!!
+        assertEquals(true, replay.captureNetworkTelemetry)
+        assertEquals(false, replay.captureNetworkHeaders)
+        assertEquals(false, replay.captureNetworkBodies)
+        assertEquals(true, replay.isCaptureNetworkTelemetrySet)
+        assertEquals(true, replay.isCaptureNetworkHeadersSet)
+        assertEquals(true, replay.isCaptureNetworkBodiesSet)
     }
 
     @Test
@@ -97,6 +119,9 @@ class PostHogConfigTest {
         assertNull(minimal.responseHeaders)
         assertNull(minimal.requestBody)
         assertNull(minimal.responseBody)
+        assertNull(minimal.timestamp)
+        assertNull(minimal.duration)
+        assertNull(minimal.transferSize)
 
         val fullA = CapturedNetworkRequest(
             url = "https://api.example.com/items",
@@ -105,7 +130,10 @@ class PostHogConfigTest {
             requestHeaders = mutableMapOf("content-type" to "application/json"),
             responseHeaders = mutableMapOf("x-request-id" to "abc"),
             requestBody = """{"a":1}""",
-            responseBody = """{"ok":true}"""
+            responseBody = """{"ok":true}""",
+            timestamp = 1_760_000_000_000L,
+            duration = 125L,
+            transferSize = 2048L
         )
         val fullB = CapturedNetworkRequest(
             url = "https://api.example.com/items",
@@ -114,12 +142,28 @@ class PostHogConfigTest {
             requestHeaders = mutableMapOf("content-type" to "application/json"),
             responseHeaders = mutableMapOf("x-request-id" to "abc"),
             requestBody = """{"a":1}""",
-            responseBody = """{"ok":true}"""
+            responseBody = """{"ok":true}""",
+            timestamp = 1_760_000_000_000L,
+            duration = 125L,
+            transferSize = 2048L
         )
 
         assertEquals(fullA, fullB)
         assertEquals(fullA.hashCode(), fullB.hashCode())
         assertEquals(fullA.toString(), fullB.toString())
+
+        fullA.timestamp = 1_760_000_000_500L
+        assertEquals(false, fullA == fullB)
+        fullA.timestamp = 1_760_000_000_000L
+
+        fullA.duration = 200L
+        assertEquals(false, fullA == fullB)
+        fullA.duration = 125L
+
+        fullA.transferSize = null
+        assertEquals(false, fullA == fullB)
+        fullA.transferSize = 2048L
+        assertEquals(fullA, fullB)
 
         fullA.requestBody = null
         fullA.requestHeaders?.set("x-custom", "1")

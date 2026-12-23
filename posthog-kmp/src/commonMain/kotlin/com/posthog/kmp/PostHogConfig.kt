@@ -309,8 +309,9 @@ public class ErrorTrackingConfig private constructor(builder: Builder) {
  * @property url Recorded request URL with any embedded user credentials and `#fragment` already
  *   removed on mobile.
  * @property method HTTP request method (for example, `"GET"` or `"POST"`), or `null` when
- *   unavailable (such as browser initial performance entries). On Android, clearing [method] to
- *   `null` in [SessionReplayConfig.maskCapturedNetworkRequest] keeps the original method.
+ *   unavailable (such as browser initial performance entries and replay page URLs). On Android,
+ *   clearing [method] to `null` in [SessionReplayConfig.maskCapturedNetworkRequest] keeps the
+ *   original method.
  * @property statusCode HTTP response status code, or `null` when no response was received.
  * @property requestHeaders Captured request headers (lowercase names on mobile) with sensitive
  *   values replaced by `"redacted"`, or `null` when header capture is disabled or unavailable.
@@ -320,6 +321,13 @@ public class ErrorTrackingConfig private constructor(builder: Builder) {
  *   `null` when body capture is disabled, absent, or ineligible.
  * @property responseBody Captured response body string (or a size or deny-list placeholder), or
  *   `null` when body capture is disabled, absent, incomplete, or ineligible.
+ * @property timestamp Request start timestamp in epoch milliseconds, or `null` when unavailable.
+ *   Clearing [timestamp] to `null` in [SessionReplayConfig.maskCapturedNetworkRequest] keeps the
+ *   original timestamp on all platforms.
+ * @property duration Request duration in milliseconds, or `null` when unavailable. On Android,
+ *   clearing [duration] to `null` in [SessionReplayConfig.maskCapturedNetworkRequest] keeps the
+ *   original duration.
+ * @property transferSize Transfer size in bytes, or `null` when unknown or omitted.
  */
 public class CapturedNetworkRequest
     @JvmOverloads
@@ -331,6 +339,9 @@ public class CapturedNetworkRequest
         public var responseHeaders: MutableMap<String, String>? = null,
         public var requestBody: String? = null,
         public var responseBody: String? = null,
+        public var timestamp: Long? = null,
+        public var duration: Long? = null,
+        public var transferSize: Long? = null,
     ) {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -341,7 +352,10 @@ public class CapturedNetworkRequest
                 requestHeaders == other.requestHeaders &&
                 responseHeaders == other.responseHeaders &&
                 requestBody == other.requestBody &&
-                responseBody == other.responseBody
+                responseBody == other.responseBody &&
+                timestamp == other.timestamp &&
+                duration == other.duration &&
+                transferSize == other.transferSize
         }
 
         override fun hashCode(): Int {
@@ -352,13 +366,18 @@ public class CapturedNetworkRequest
             result = 31 * result + (responseHeaders?.hashCode() ?: 0)
             result = 31 * result + (requestBody?.hashCode() ?: 0)
             result = 31 * result + (responseBody?.hashCode() ?: 0)
+            // Avoid Long.hashCode(long), which is unavailable on Android API 23.
+            result = 31 * result + (timestamp?.let { (it xor (it ushr 32)).toInt() } ?: 0)
+            result = 31 * result + (duration?.let { (it xor (it ushr 32)).toInt() } ?: 0)
+            result = 31 * result + (transferSize?.let { (it xor (it ushr 32)).toInt() } ?: 0)
             return result
         }
 
         override fun toString(): String =
             "CapturedNetworkRequest(url=$url, method=$method, statusCode=$statusCode, " +
                 "requestHeaders=$requestHeaders, responseHeaders=$responseHeaders, " +
-                "requestBody=$requestBody, responseBody=$responseBody)"
+                "requestBody=$requestBody, responseBody=$responseBody, " +
+                "timestamp=$timestamp, duration=$duration, transferSize=$transferSize)"
     }
 
 internal fun SessionReplayConfig(configure: SessionReplayConfig.Builder.() -> Unit = {}): SessionReplayConfig =
@@ -375,6 +394,9 @@ public class SessionReplayConfig private constructor(builder: Builder) {
     public val captureNetworkTelemetry: Boolean = builder.captureNetworkTelemetry
     public val captureNetworkHeaders: Boolean = builder.captureNetworkHeaders
     public val captureNetworkBodies: Boolean = builder.captureNetworkBodies
+    internal val isCaptureNetworkTelemetrySet: Boolean = builder.isCaptureNetworkTelemetrySet
+    internal val isCaptureNetworkHeadersSet: Boolean = builder.isCaptureNetworkHeadersSet
+    internal val isCaptureNetworkBodiesSet: Boolean = builder.isCaptureNetworkBodiesSet
     public val maskCapturedNetworkRequest: ((CapturedNetworkRequest) -> CapturedNetworkRequest?)? =
         builder.maskCapturedNetworkRequest
     public val captureLogs: Boolean = builder.captureLogs
@@ -405,12 +427,28 @@ public class SessionReplayConfig private constructor(builder: Builder) {
          */
         public var maskAllImages: Boolean = true
 
+        internal var isCaptureNetworkTelemetrySet: Boolean = false
+            private set
+        internal var isCaptureNetworkHeadersSet: Boolean = false
+            private set
+        internal var isCaptureNetworkBodiesSet: Boolean = false
+            private set
+
         /**
-         * Include network requests in session replay (iOS and web). Defaults to true.
-         * On Android, network telemetry capture is configured on `PostHogOkHttpInterceptor` attached to your
-         * `OkHttpClient`.
+         * Include network requests in session replay (Android, iOS, and web). Defaults to true.
+         *
+         * On Android, attach `com.posthog.kmp.PostHogOkHttpInterceptor` to your `OkHttpClient`;
+         * setting this to `false` disables network telemetry capture on that interceptor even when
+         * its constructor flag is `true`.
+         * On web (JS and Wasm), maps to `capture_performance.network_timing` only when explicitly
+         * set, overriding the project's remote setting; leaving it unset follows the project's
+         * remote setting.
          */
         public var captureNetworkTelemetry: Boolean = true
+            set(value) {
+                isCaptureNetworkTelemetrySet = true
+                field = value
+            }
 
         /**
          * Capture HTTP request and response headers on network requests recorded for session replay. Defaults
@@ -419,11 +457,15 @@ public class SessionReplayConfig private constructor(builder: Builder) {
          * On Android and iOS, requires both this option and header capture in the project's remote session
          * replay settings to be enabled, in addition to network timing capture and active session replay.
          * Sensitive header values are replaced with `"redacted"` before [maskCapturedNetworkRequest] runs.
-         * On Android, apps still attach `PostHogOkHttpInterceptor` to their `OkHttpClient`.
-         * On web (JS and Wasm), maps to `session_recording.recordHeaders`; when replay is enabled here,
-         * this value (including the `false` default) takes precedence over the project's remote setting.
+         * On Android, attach `com.posthog.kmp.PostHogOkHttpInterceptor` to your `OkHttpClient`.
+         * On web (JS and Wasm), maps to `session_recording.recordHeaders` only when explicitly set,
+         * overriding the project's remote setting; leaving it unset follows the project's remote setting.
          */
         public var captureNetworkHeaders: Boolean = false
+            set(value) {
+                isCaptureNetworkHeadersSet = true
+                field = value
+            }
 
         /**
          * Capture eligible HTTP request and response bodies (up to 1,000,000 bytes) on network requests
@@ -432,11 +474,15 @@ public class SessionReplayConfig private constructor(builder: Builder) {
          * On Android and iOS, requires both this option and body capture in the project's remote session
          * replay settings to be enabled, in addition to network timing capture and active session replay.
          * When [maskCapturedNetworkRequest] is `null`, the underlying SDK applies its default body scrubber.
-         * On Android, apps still attach `PostHogOkHttpInterceptor` to their `OkHttpClient`.
-         * On web (JS and Wasm), maps to `session_recording.recordBody`; when replay is enabled here,
-         * this value (including the `false` default) takes precedence over the project's remote setting.
+         * On Android, attach `com.posthog.kmp.PostHogOkHttpInterceptor` to your `OkHttpClient`.
+         * On web (JS and Wasm), maps to `session_recording.recordBody` only when explicitly set,
+         * overriding the project's remote setting; leaving it unset follows the project's remote setting.
          */
         public var captureNetworkBodies: Boolean = false
+            set(value) {
+                isCaptureNetworkBodiesSet = true
+                field = value
+            }
 
         /**
          * Optional callback to inspect, redact, or drop each network request recorded for session replay.
@@ -447,8 +493,12 @@ public class SessionReplayConfig private constructor(builder: Builder) {
          * and the 1,000,000-byte cap). Setting this callback replaces the default body scrubber, and mandatory
          * content cleaning is not re-applied to the returned value. Return the request to record it, or `null`
          * to drop it. Uncaught exceptions are caught and drop the record without affecting the app's HTTP call.
-         * On Android, apps still attach `PostHogOkHttpInterceptor` to their `OkHttpClient`.
-         * On web (JS and Wasm), maps to `session_recording.maskCapturedNetworkRequestFn`.
+         * On Android, attach `com.posthog.kmp.PostHogOkHttpInterceptor` to your `OkHttpClient`.
+         * On web (JS and Wasm), maps to `session_recording.maskCapturedNetworkRequestFn`, which `posthog-js`
+         * also calls with only [CapturedNetworkRequest.url] (`method == null`) for replay page URLs, and with
+         * `method == null` (plus timing fields) for initial performance entries: returning `null` for a page URL
+         * drops the replay's page event (and omits `$snapshot_host`), while returning `null` for an initial entry
+         * retains timing metadata without the URL.
          */
         public var maskCapturedNetworkRequest: ((CapturedNetworkRequest) -> CapturedNetworkRequest?)? = null
 
