@@ -167,8 +167,9 @@ public class PostHogConfig private constructor(builder: Builder) {
          *
          * An event over the limit is sent without its content properties (`$ai_input`, `$ai_output`,
          * `$ai_output_choices`, `$ai_input_state`, `$ai_output_state` and `$ai_tools`), with
-         * `$ai_content_removal_reason` set to `event_too_large` and `$ai_event_bytes_before_removal` set to its
-         * size before. If it is still over the limit without them, it is dropped and [PostHog.captureAi] returns
+         * `$ai_content_removal_reason` set to `event_too_large` and `$ai_event_bytes_before_removal` set to the
+         * size of its serialized properties before removal. If it is still over the limit without them, it is
+         * dropped and [PostHog.captureAi] returns
          * `null`. An event PostHog refuses for its size is sent once more without its content properties.
          *
          * Earlier versions counted the whole event against this value, so the same value now lets up to 64 KiB
