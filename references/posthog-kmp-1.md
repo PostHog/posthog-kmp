@@ -237,7 +237,7 @@ fun captureAi(event: String, properties: Map<String, Any?>? = null, options: Cap
 
 Capture an AI observability event, such as `$ai_generation`, `$ai_span`, `$ai_trace` or `$ai_embedding`, and send it to PostHog's AI endpoint, which accepts much larger events than capture.
 
-Takes the same arguments as capture and goes through the same PostHogConfig.beforeSend callbacks. The event is queued separately from other events and sent unchanged: the SDK doesn't redact or truncate prompts, outputs or media. PostHog drops an event sent here whose name doesn't start with `$ai_`. capture never sends events here, even ones named `$ai_*`.
+Takes the same arguments as capture and goes through the same PostHogConfig.beforeSend callbacks. The event is queued separately from other events. The SDK doesn't redact or truncate prompts, outputs or media, but an event over the project's size limit is sent without its content properties (see PostHogConfig.captureAiMaxEventBytes). PostHog drops an event sent here whose name doesn't start with `$ai_`. capture never sends events here, even ones named `$ai_*`.
 
 Supported on Android, JVM, iOS and macOS. On JavaScript and Wasm it sends nothing and returns `null`.
 
@@ -250,7 +250,7 @@ PostHog.captureAi(
 
 #### Return
 
-The event's UUID once the SDK has queued it, or `null` when it won't be sent: the SDK is not set up, disabled or opted out, a PostHogConfig.beforeSend callback dropped it, the event is too large, or the platform is JavaScript or Wasm
+The event's UUID once the SDK has queued it, or `null` when it won't be sent: the SDK is not set up, disabled or opted out, a PostHogConfig.beforeSend callback dropped it, the event is too large even without its content properties, or the platform is JavaScript or Wasm
 
 #### Parameters
 
