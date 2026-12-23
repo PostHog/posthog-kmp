@@ -6,6 +6,12 @@ on:
     paths:
       - '.changeset/*.md'
   workflow_dispatch:
+    inputs:
+      allow_untagged:
+        description: "Abandon an unfinished release on main; needs a pending change intent that bumps it (see RELEASING.md)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -29,6 +35,16 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+
+      # Uses the current main, because re-running an old trigger commit would miss the version bump.
+      - name: Check for an unfinished release
+        env:
+          ALLOW_UNTAGGED: ${{ inputs.allow_untagged && '--allow-untagged' || '' }}
+        run: |
+          set -euo pipefail
+          git worktree add --quiet --detach "$RUNNER_TEMP/main" origin/main
+          cd "$RUNNER_TEMP/main"
+          node scripts/release-state.cjs check-previous ${ALLOW_UNTAGGED:+"$ALLOW_UNTAGGED"}
 
       - name: Check for change intents
         id: check
@@ -122,7 +138,10 @@ jobs:
           fi
 
           source_sha=$(git rev-parse HEAD)
+          # check-changesets already rejected an unfinished release unless allow_untagged is set.
+          node scripts/release-state.cjs check-previous --allow-untagged --state "$RUNNER_TEMP/unfinished.json"
           pnpm version -r
+          node scripts/release-state.cjs check-abandoned --state "$RUNNER_TEMP/unfinished.json"
           git add --intent-to-add .changeset/ledger.yaml
           new_version=$(node -p "require('./package.json').version")
 
@@ -173,7 +192,8 @@ jobs:
   verify-release-candidate:
     name: Verify release candidate
     needs: [check-changesets, prepare-release-candidate]
-    runs-on: ubuntu-latest
+    # macos-latest is required to build the iOS and macOS Kotlin/Native klibs.
+    runs-on: macos-latest
     if: needs.check-changesets.outputs.has-changesets == 'true'
     permissions:
       actions: read
@@ -238,6 +258,29 @@ jobs:
 
           check_missing "GitHub release" gh api "repos/$REPOSITORY/releases/tags/$EXPECTED_VERSION"
           check_missing "git tag" gh api "repos/$REPOSITORY/git/ref/tags/$EXPECTED_VERSION"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Cache Kotlin Native
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.konan
+          key: ${{ runner.os }}-konan-${{ hashFiles('**/*.gradle.kts') }}
+          restore-keys: |
+            ${{ runner.os }}-konan-
+
+      - name: Build all publications (no upload, signing skipped without key)
+        run: |
+          ./gradlew publishToMavenLocal \
+            --no-daemon \
+            --no-configuration-cache
 
   notify-approval-needed:
     name: Notify Slack - Approval Needed
@@ -487,13 +530,11 @@ jobs:
           NEW_VERSION: ${{ needs.prepare-release-candidate.outputs.new-version }}
           COMMIT_SHA: ${{ steps.commit-version-bump.outputs.commit-hash }}
         run: |
-          # Extract the latest changelog entry (content between the first and second ## header)
-          LAST_CHANGELOG_ENTRY=$(awk '/^## /{if (flag) exit; flag=1; next} flag' CHANGELOG.md | awk 'NF{f=1} f{l[++n]=$0; if(NF) last=n} END{for(i=1;i<=last;i++) print l[i]}')
-          LAST_CHANGELOG_ENTRY=${LAST_CHANGELOG_ENTRY:-"see CHANGELOG.md"}
+          RELEASE_NOTES=$(node scripts/release-state.cjs notes --package posthog-kmp --version "$NEW_VERSION")
           gh release create "$NEW_VERSION" \
             --target "$COMMIT_SHA" \
             --title "$NEW_VERSION" \
-            --notes "$LAST_CHANGELOG_ENTRY"
+            --notes "$RELEASE_NOTES"
 
   # Runs on ubuntu because posthog-github-action is a container action, which
   # the macOS release job can't execute.

@@ -29,7 +29,8 @@ This writes a file to `.changeset/`. **Commit it with your PR.**
 1. **Add a change intent** to your PR (see above).
 2. **Merge the PR** into `main`. No release label or manual tagging is required.
 
-On merge, the `Release` workflow runs:
+On merge, the `Release` workflow first checks that the version on `main` was
+released (see [Unfinished releases](#unfinished-releases)), then runs:
 
 1. **Prepare** — uses `pnpm version -r` to consume all pending change intents,
    bump `package.json`, update `CHANGELOG.md` and `.changeset/ledger.yaml`.
@@ -38,13 +39,14 @@ On merge, the `Release` workflow runs:
    pnpm's plain summaries — no commit-link/author enrichment; add any thanks
    to the intent text itself.
 2. **Verify** — re-applies the patch on a clean checkout, checks the versions
-   are consistent, and checks the tag and GitHub release don't already exist.
+   are consistent, checks the tag and GitHub release don't already exist, and
+   builds every Maven publication without uploading or signing it.
 3. **Approval** — waits for a maintainer to approve the `Release` environment
    (requested in Slack, see below).
 4. **Release** — applies the verified patch (after confirming `main` hasn't
    moved), commits the version bump to `main`, publishes all targets to Maven
    Central, then creates the Git tag (e.g. `0.1.0`, no `v` prefix) and a GitHub
-   Release.
+   Release. The release notes include any untagged versions back to the last tag.
 
 A run whose trigger commit is no longer the tip of `main` (a duplicate push
 event, or a run superseded by a newer merge) skips itself instead of failing
@@ -53,8 +55,8 @@ version bump) owns the release. If no newer commit did and releasable change
 intents are pending, the run fails so they aren't stranded; re-run `Release`
 via `workflow_dispatch`.
 
-Build and tests are intentionally **not** re-run during release — CI already
-gates every PR and push to `main`; the release publishes the approved commit.
+Tests are intentionally **not** re-run during release — CI already gates every PR
+and push to `main`; the release publishes the approved commit.
 
 ## If a release fails
 
@@ -71,6 +73,24 @@ gates every PR and push to `main`; the release publishes the approved commit.
   environment approval. When it succeeds, it replies in the failed release's
   Slack approval thread, or posts to the channel if it can't find that thread
   (the thread artifact expires after 30 days).
+
+### Unfinished releases
+
+`Release` stops before approval when the version on `main` has no Git tag, so the
+next release can't bump past a version that never shipped. It also stops when no
+change intents are pending, so **Re-run all jobs** on a half-finished release fails.
+
+1. Run **Republish Release** with `ref` set to the
+   `chore: release X.Y.Z [version bump]` commit. The default, `main`, would also
+   publish anything merged since then. Tick `skip_publish` if the version is
+   already on Maven Central. **Re-run failed jobs** on the earlier run only helps
+   if it failed before that commit; after it, the job stops because `main` moved.
+2. Re-run the blocked `Release` run, or dispatch `Release` on `main` if `main` has
+   moved since.
+3. Only if the version can't be published, abandon it: merge a change intent that
+   fixes the problem and dispatch `Release` with `allow_untagged`. The next
+   version's release notes include the abandoned version's changes. Don't abandon
+   a version that is already on Maven Central; finish it with `skip_publish`.
 
 ## Failed or cancelled release
 
