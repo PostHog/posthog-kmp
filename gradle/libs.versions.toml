@@ -1,5 +1,5 @@
 [versions]
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 agp = "9.5.3"
 android-compileSdk = "36"
 android-sampleCompileSdk = "37"
@@ -7,19 +7,19 @@ compose-multiplatform = "1.13.0"
 compose-material3 = "1.13.0"
 androidx-activity-compose = "1.13.0"
 posthog-android = "4.5.0"
-posthog-android-gradle-plugin = "1.9.0"
+posthog-android-gradle-plugin = "1.10.1"
 # Pure-JVM core that posthog-android is built on (versioned independently of posthog-android)
 posthog-core = "7.5.0"
 okio = "3.18.2"
 posthog-ios = "4.7.0"
 posthog-js = "1.458.4"
 mavenPublish = "0.37.0"
-dokka = "2.3.0"
+dokka = "2.3.1"
 detekt = "1.23.8"
 
 # Testing
 junit = "4.13.2"
-kotlin-test = "2.4.21"
+kotlin-test = "2.5.0"
 
 [libraries]
 # AndroidX
