@@ -1,0 +1,5 @@
+---
+"posthog-kmp": minor
+---
+
+Upgrade the Android SDK to 4.5.0, the JVM core to 7.5.0, and the iOS SDK to 4.7.0. On Android, JVM, iOS and macOS, `captureAi` now learns the largest AI event your project accepts from PostHog and keeps it for the next launch, instead of stopping events at 8 MiB. It starts at 12,000,000 bytes of properties. An event over the limit is sent without its content properties (`$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state` and `$ai_tools`) instead of being dropped, and an event PostHog refuses for its size is sent once more without them. `captureAiMaxEventBytes` now counts the event's serialized properties, accepts 1 to 48,000,000, and allows 64 KiB more for the rest of the event, so the same value lets up to 64 KiB more through. A value above your project's limit only applies until PostHog reports that limit. A reverse proxy must pass the `PostHog-Max-Event-Bytes` response header through on `/i/v1/ai/events` and accept request bodies of at least 52,800,000 bytes there. See the posthog-android and posthog-ios changelogs for their other changes.

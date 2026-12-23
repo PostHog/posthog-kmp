@@ -156,10 +156,24 @@ public class PostHogConfig private constructor(builder: Builder) {
         public var captureAiTimeout: Int? = null
 
         /**
-         * Maximum size, in bytes, of a serialized [PostHog.captureAi] event. Defaults to null, which uses the
-         * native SDK's default, 8 MiB plus 64 KiB. The SDK drops a larger event, and `captureAi` returns `null`.
-         * It can only be lowered: a larger value uses the default and logs a warning. A value of 0 or less uses
-         * the default. Android, JVM, iOS and macOS only.
+         * Largest [PostHog.captureAi] event that the app wants to send, in bytes of serialized properties. The
+         * SDK allows 64 KiB more for the rest of the event. PostHog may lower it. Accepted range is 1 to
+         * 48,000,000: a value of 0 or less leaves it unset, and a larger value uses 48,000,000 and logs a warning.
+         *
+         * Defaults to null, which starts at 12,000,000 and then follows the limit PostHog reports for the project.
+         * The SDK keeps that limit for the next launch. Until PostHog reports a limit, the option applies as set.
+         * After that, the SDK uses the lower of the option and the project's limit, so a larger value only helps
+         * projects PostHog has granted a larger limit.
+         *
+         * An event over the limit is sent without its content properties (`$ai_input`, `$ai_output`,
+         * `$ai_output_choices`, `$ai_input_state`, `$ai_output_state` and `$ai_tools`), with
+         * `$ai_content_removal_reason` set to `event_too_large` and `$ai_event_bytes_before_removal` set to the
+         * size of its serialized properties before removal. If it is still over the limit without them, it is
+         * dropped and [PostHog.captureAi] returns
+         * `null`. An event PostHog refuses for its size is sent once more without its content properties.
+         *
+         * Earlier versions counted the whole event against this value, so the same value now lets up to 64 KiB
+         * more through. Android, JVM, iOS and macOS only.
          */
         public var captureAiMaxEventBytes: Int? = null
 

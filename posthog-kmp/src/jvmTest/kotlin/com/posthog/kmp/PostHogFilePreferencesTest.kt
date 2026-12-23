@@ -155,4 +155,19 @@ class PostHogFilePreferencesTest {
         assertEquals("value", PostHogFilePreferences(file, config).getValue("key"))
         assertTrue(file.exists())
     }
+
+    @Test
+    fun roundTripsTheLearnedAiEventCapAndKeepsItOutOfGetAll() {
+        val file = tempFile()
+        val prefs = PostHogFilePreferences(file, config)
+        prefs.setValue("aiEventCap", setOf("phc_a:24000000", "phc_b:12000000"))
+        prefs.awaitPendingWrites()
+
+        assertFalse(prefs.getAll().containsKey("aiEventCap"))
+
+        val reloaded = PostHogFilePreferences(file, config)
+        val entries = (reloaded.getValue("aiEventCap") as? Collection<*>)?.filterIsInstance<String>()?.toSet()
+        assertEquals(setOf("phc_a:24000000", "phc_b:12000000"), entries)
+        assertFalse(reloaded.getAll().containsKey("aiEventCap"))
+    }
 }
