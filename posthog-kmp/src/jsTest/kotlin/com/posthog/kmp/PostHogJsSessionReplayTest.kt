@@ -169,6 +169,13 @@ class PostHogJsSessionReplayTest {
         assertTrue(kept.isInitial as Boolean)
         assertFalse(hasOwnProperty(kept, "method"))
         assertFalse(hasOwnProperty(kept, "status"))
+
+        val edgeEntry = js(
+            "({ name: 'https://api.example.com/edge', method: 'GET', status: NaN, requestHeaders: ['not-a-map'] })"
+        )
+        val edgeMasked = maskFn(edgeEntry)
+        assertFalse(hasOwnProperty(edgeMasked, "status"))
+        assertFalse(hasOwnProperty(edgeMasked, "requestHeaders"))
     }
 
     @Test

@@ -202,6 +202,13 @@ class PostHogWasmJsTest {
         assertFalse(hasJsProperty(result, "responseBody"))
         assertNull(invokeMaskCapturedNetworkRequestDrop(fakePostHog))
         assertNull(invokeMaskCapturedNetworkRequestNull(fakePostHog))
+
+        val initial = assertNotNull(invokeMaskCapturedNetworkRequestInitial(fakePostHog))
+        assertEquals("https://api.example.com/redacted", readJsString(initial, "name"))
+        assertTrue(readJsBoolean(initial, "isInitial"))
+        assertFalse(hasJsProperty(initial, "method"))
+        assertFalse(hasJsProperty(initial, "status"))
+        assertFalse(hasJsProperty(initial, "requestHeaders"))
     }
 
     @Test
@@ -654,6 +661,7 @@ private fun invokeBeforeSendWithoutDistinctId(target: PostHogJsApi): JsAny? =
 private fun invokeBeforeSendWithoutEvent(target: PostHogJsApi): JsAny? =
     js("target.options.before_send({ properties: { distinct_id: 'user-1' } })")
 private fun readJsString(target: JsAny, key: String): String = js("target[key]")
+private fun readJsBoolean(target: JsAny, key: String): Boolean = js("target[key]")
 private fun readJsNumber(target: JsAny, key: String): Double = js("target[key]")
 private fun hasJsProperty(target: JsAny, key: String): Boolean =
     js("Object.prototype.hasOwnProperty.call(target, key)")
@@ -669,6 +677,11 @@ private fun invokeMaskCapturedNetworkRequestDrop(target: PostHogJsApi): JsAny? =
     js("target.options.session_recording.maskCapturedNetworkRequestFn({ name: 'https://api.example.com/drop', method: 'GET' })")
 private fun invokeMaskCapturedNetworkRequestNull(target: PostHogJsApi): JsAny? =
     js("target.options.session_recording.maskCapturedNetworkRequestFn(null)")
+private fun invokeMaskCapturedNetworkRequestInitial(target: PostHogJsApi): JsAny? = js(
+    "target.options.session_recording.maskCapturedNetworkRequestFn(" +
+        "{ name: 'https://api.example.com/init', entryType: 'navigation', isInitial: true, " +
+        "status: NaN, requestHeaders: ['not-a-map'] })"
+)
 private fun invokeMaskCapturedNetworkRequestCatchesThrow(target: PostHogJsApi): Boolean = js(
     "(() => { try { target.options.session_recording.maskCapturedNetworkRequestFn(" +
         "{ name: 'https://api.example.com/boom' }); return false; } catch (e) { return true; } })()"

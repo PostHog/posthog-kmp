@@ -309,12 +309,13 @@ public class ErrorTrackingConfig private constructor(builder: Builder) {
  * @property url Recorded request URL with any embedded user credentials and `#fragment` already
  *   removed on mobile.
  * @property method HTTP request method (for example, `"GET"` or `"POST"`), or `null` when
- *   unavailable (such as browser initial performance entries).
+ *   unavailable (such as browser initial performance entries). On Android, clearing [method] to
+ *   `null` in [SessionReplayConfig.maskCapturedNetworkRequest] keeps the original method.
  * @property statusCode HTTP response status code, or `null` when no response was received.
- * @property requestHeaders Captured request headers with lowercase names and sensitive values
- *   replaced by `"redacted"`, or `null` when header capture is disabled or unavailable.
- * @property responseHeaders Captured response headers with lowercase names and sensitive values
- *   replaced by `"redacted"`, or `null` when header capture is disabled or no response was received.
+ * @property requestHeaders Captured request headers (lowercase names on mobile) with sensitive
+ *   values replaced by `"redacted"`, or `null` when header capture is disabled or unavailable.
+ * @property responseHeaders Captured response headers (lowercase names on mobile) with sensitive
+ *   values replaced by `"redacted"`, or `null` when header capture is disabled or no response was received.
  * @property requestBody Captured request body string (or a size or deny-list placeholder), or
  *   `null` when body capture is disabled, absent, or ineligible.
  * @property responseBody Captured response body string (or a size or deny-list placeholder), or
@@ -419,7 +420,8 @@ public class SessionReplayConfig private constructor(builder: Builder) {
          * replay settings to be enabled, in addition to network timing capture and active session replay.
          * Sensitive header values are replaced with `"redacted"` before [maskCapturedNetworkRequest] runs.
          * On Android, apps still attach `PostHogOkHttpInterceptor` to their `OkHttpClient`.
-         * On web (JS and Wasm), maps to `session_recording.recordHeaders`.
+         * On web (JS and Wasm), maps to `session_recording.recordHeaders`; when replay is enabled here,
+         * this value (including the `false` default) takes precedence over the project's remote setting.
          */
         public var captureNetworkHeaders: Boolean = false
 
@@ -431,7 +433,8 @@ public class SessionReplayConfig private constructor(builder: Builder) {
          * replay settings to be enabled, in addition to network timing capture and active session replay.
          * When [maskCapturedNetworkRequest] is `null`, the underlying SDK applies its default body scrubber.
          * On Android, apps still attach `PostHogOkHttpInterceptor` to their `OkHttpClient`.
-         * On web (JS and Wasm), maps to `session_recording.recordBody`.
+         * On web (JS and Wasm), maps to `session_recording.recordBody`; when replay is enabled here,
+         * this value (including the `false` default) takes precedence over the project's remote setting.
          */
         public var captureNetworkBodies: Boolean = false
 

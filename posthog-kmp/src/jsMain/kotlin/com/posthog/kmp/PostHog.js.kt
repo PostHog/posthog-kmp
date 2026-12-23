@@ -491,7 +491,7 @@ private fun processMaskCapturedNetworkRequest(
 }
 
 private fun dynamicToStringMap(value: dynamic): MutableMap<String, String>? {
-    if (value == null || value == undefined || jsTypeOf(value) != "object") return null
+    if (!isPlainJsObject(value)) return null
     val keys: Array<String> = js("Object.keys(value)")
     val result = LinkedHashMap<String, String>(keys.size)
     for (key in keys) {
@@ -502,6 +502,10 @@ private fun dynamicToStringMap(value: dynamic): MutableMap<String, String>? {
     }
     return result
 }
+
+@Suppress("UNUSED_PARAMETER")
+private fun isPlainJsObject(value: dynamic): Boolean =
+    js("typeof value === 'object' && value !== null && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)")
 
 private fun setOrDeleteJsProperty(target: dynamic, key: String, value: dynamic) {
     if (value == null) {
@@ -565,7 +569,7 @@ private fun dynamicToKotlinValue(value: dynamic): Any? {
                 val length = value.length as Int
                 List(length) { index -> dynamicToKotlinValue(value[index]) }
             }
-            js("Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null") as Boolean -> {
+            isPlainJsObject(value) -> {
                 dynamicToMap(value)
             }
             else -> value
