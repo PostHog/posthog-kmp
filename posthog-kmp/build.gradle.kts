@@ -75,7 +75,6 @@ kotlin {
         discoverClangModulesImplicitly = false
         iosMinimumDeploymentTarget.set("15.0")
         macosMinimumDeploymentTarget.set("12.0")
-        // TODO(replay-network-headers-bodies): verify published version & Package.resolved before merge
         swiftPackage(
             url = url("https://github.com/PostHog/posthog-ios.git"),
             version = exact(libs.versions.posthog.ios.get()),
