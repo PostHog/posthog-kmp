@@ -306,13 +306,16 @@ public class ErrorTrackingConfig private constructor(builder: Builder) {
  * Mutate properties in place or return a new instance to customize what is recorded, or return
  * `null` to drop the request from replay.
  *
+ * [toString] summarizes request metadata, header counts, and body lengths without printing header or body contents.
+ *
  * @property url Recorded request URL with any embedded user credentials and `#fragment` already
  *   removed on mobile.
  * @property method HTTP request method (for example, `"GET"` or `"POST"`), or `null` when
  *   unavailable (such as browser initial performance entries and replay page URLs). On Android,
  *   clearing [method] to `null` in [SessionReplayConfig.maskCapturedNetworkRequest] keeps the
  *   original method.
- * @property statusCode HTTP response status code, or `null` when no response was received.
+ * @property statusCode HTTP response status code, or `null` when no response was received or the status
+ *   is unavailable (such as opaque cross-origin responses or replay page URLs on web).
  * @property requestHeaders Captured request headers (lowercase names on mobile) with sensitive
  *   values replaced by `"redacted"`, or `null` when header capture is disabled or unavailable.
  * @property responseHeaders Captured response headers (lowercase names on mobile) with sensitive
@@ -375,8 +378,8 @@ public class CapturedNetworkRequest
 
         override fun toString(): String =
             "CapturedNetworkRequest(url=$url, method=$method, statusCode=$statusCode, " +
-                "requestHeaders=$requestHeaders, responseHeaders=$responseHeaders, " +
-                "requestBody=$requestBody, responseBody=$responseBody, " +
+                "requestHeadersCount=${requestHeaders?.size}, responseHeadersCount=${responseHeaders?.size}, " +
+                "requestBodyLength=${requestBody?.length}, responseBodyLength=${responseBody?.length}, " +
                 "timestamp=$timestamp, duration=$duration, transferSize=$transferSize)"
     }
 
@@ -493,6 +496,8 @@ public class SessionReplayConfig private constructor(builder: Builder) {
          * and the 1,000,000-byte cap). Setting this callback replaces the default body scrubber, and mandatory
          * content cleaning is not re-applied to the returned value. Return the request to record it, or `null`
          * to drop it. Uncaught exceptions are caught and drop the record without affecting the app's HTTP call.
+         * On Android and iOS, the callback runs sequentially on a background thread (not the main thread or the
+         * HTTP caller thread), so implementations accessing shared mutable state must be thread-safe.
          * On Android, attach `com.posthog.kmp.PostHogOkHttpInterceptor` to your `OkHttpClient`.
          * On web (JS and Wasm), maps to `session_recording.maskCapturedNetworkRequestFn`, which `posthog-js`
          * also calls with only [CapturedNetworkRequest.url] (`method == null`) for replay page URLs, and with

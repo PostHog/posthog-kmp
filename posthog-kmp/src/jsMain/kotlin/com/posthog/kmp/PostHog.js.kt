@@ -74,8 +74,9 @@ internal actual fun platformSetup(config: PostHogConfig, context: PostHogContext
                 options["session_recording"]["recordBody"] = sessionConfig.captureNetworkBodies
             }
             sessionConfig.maskCapturedNetworkRequest?.let { maskCallback ->
+                val logFailure = createMaskFailureLogger(config.debug)
                 options["session_recording"]["maskCapturedNetworkRequestFn"] = { data: dynamic ->
-                    processMaskCapturedNetworkRequest(maskCallback, data)
+                    processMaskCapturedNetworkRequest(maskCallback, data, logFailure)
                 }
             }
             options["session_recording"]["captureLogs"] = sessionConfig.captureLogs
@@ -473,47 +474,99 @@ private fun logError(operation: String, error: Throwable) {
     console.error("[PostHog] $operation failed", error)
 }
 
-private fun processMaskCapturedNetworkRequest(
-    maskCallback: (CapturedNetworkRequest) -> CapturedNetworkRequest?,
-    data: dynamic
-): dynamic {
-    if (data == null || data == undefined) return null
-    val initialTimestamp = dynamicToRoundedLong(data.timestamp)
-    val initialDuration = dynamicToRoundedLong(data.duration)
-    val initialTransferSize = dynamicToRoundedLong(data.transferSize)
-    val input = CapturedNetworkRequest(
-        url = data.name as? String ?: "",
-        method = data.method as? String,
-        statusCode = (data.status as? Number)?.toDouble()?.takeIf { it.isFinite() }?.toInt(),
-        requestHeaders = dynamicToStringMap(data.requestHeaders),
-        responseHeaders = dynamicToStringMap(data.responseHeaders),
-        requestBody = data.requestBody as? String,
-        responseBody = data.responseBody as? String,
-        timestamp = initialTimestamp,
-        duration = initialDuration,
-        transferSize = initialTransferSize
-    )
-    val masked = maskCallback(input) ?: return null
-    data.name = masked.url
-    setOrDeleteJsProperty(data, "method", masked.method)
-    setOrDeleteJsProperty(data, "status", masked.statusCode)
-    setOrDeleteJsProperty(data, "requestHeaders", masked.requestHeaders?.toJsObject())
-    setOrDeleteJsProperty(data, "responseHeaders", masked.responseHeaders?.toJsObject())
-    setOrDeleteJsProperty(data, "requestBody", masked.requestBody)
-    setOrDeleteJsProperty(data, "responseBody", masked.responseBody)
-    masked.timestamp?.let {
-        if (it != initialTimestamp) {
-            data.timestamp = it.toDouble()
+private fun createMaskFailureLogger(debug: Boolean): (dynamic) -> Unit {
+    var failureLogged = false
+    return { error ->
+        if (debug && !failureLogged) {
+            failureLogged = true
+            console.error(maskFailureMessage(error))
         }
     }
-    if (masked.duration != initialDuration) {
-        setOrDeleteJsProperty(data, "duration", masked.duration?.toDouble())
-    }
-    if (masked.transferSize != initialTransferSize) {
-        setOrDeleteJsProperty(data, "transferSize", masked.transferSize?.toDouble())
-    }
-    return data
 }
+
+private fun maskFailureMessage(error: dynamic): String {
+    val typeName = (error as? Throwable)?.let { it::class.simpleName } ?: "Exception"
+    return "[PostHog] maskCapturedNetworkRequest threw $typeName; dropping network record."
+}
+
+private fun processMaskCapturedNetworkRequest(
+    maskCallback: (CapturedNetworkRequest) -> CapturedNetworkRequest?,
+    data: dynamic,
+    logFailure: (dynamic) -> Unit
+): dynamic {
+    if (data == null || data == undefined) return null
+    return try {
+        val initialTimestamp = dynamicToRoundedLong(data.timestamp)
+        val initialDuration = dynamicToRoundedLong(data.duration)
+        val initialTransferSize = dynamicToRoundedLong(data.transferSize)
+        val rawStatus = dynamicToFiniteInt(data.status)
+        val rawResponseStatus = dynamicToFiniteInt(data.responseStatus)
+        val initialStatusCode = (rawStatus ?: rawResponseStatus)?.takeIf { it > 0 }
+        val input = CapturedNetworkRequest(
+            url = data.name as? String ?: "",
+            method = data.method as? String,
+            statusCode = initialStatusCode,
+            requestHeaders = dynamicToStringMap(data.requestHeaders),
+            responseHeaders = dynamicToStringMap(data.responseHeaders),
+            requestBody = data.requestBody as? String,
+            responseBody = data.responseBody as? String,
+            timestamp = initialTimestamp,
+            duration = initialDuration,
+            transferSize = initialTransferSize
+        )
+        val masked = maskCallback(input) ?: return null
+        data.name = masked.url
+        setOrDeleteJsProperty(data, "method", masked.method)
+        applyMaskedStatus(data, masked.statusCode, initialStatusCode, rawStatus, rawResponseStatus)
+        setOrDeleteJsProperty(data, "requestHeaders", masked.requestHeaders?.toJsObject())
+        setOrDeleteJsProperty(data, "responseHeaders", masked.responseHeaders?.toJsObject())
+        setOrDeleteJsProperty(data, "requestBody", masked.requestBody)
+        setOrDeleteJsProperty(data, "responseBody", masked.responseBody)
+        masked.timestamp?.let {
+            if (it != initialTimestamp) {
+                data.timestamp = it.toDouble()
+            }
+        }
+        if (masked.duration != initialDuration) {
+            setOrDeleteJsProperty(data, "duration", masked.duration?.toDouble())
+        }
+        if (masked.transferSize != initialTransferSize) {
+            setOrDeleteJsProperty(data, "transferSize", masked.transferSize?.toDouble())
+        }
+        data
+    } catch (error: dynamic) {
+        if (isInitialEntry(data)) throw error
+        logFailure(error)
+        null
+    }
+}
+
+private fun applyMaskedStatus(
+    data: dynamic,
+    maskedStatusCode: Int?,
+    initialStatusCode: Int?,
+    rawStatus: Int?,
+    rawResponseStatus: Int?
+) {
+    if (maskedStatusCode != initialStatusCode) {
+        setOrDeleteJsProperty(data, "status", maskedStatusCode)
+        deleteJsProperty(data, "responseStatus")
+    } else {
+        if (rawStatus == null) {
+            deleteJsProperty(data, "status")
+        }
+        if (rawResponseStatus == null || (rawStatus != null && rawResponseStatus != rawStatus)) {
+            deleteJsProperty(data, "responseStatus")
+        }
+    }
+}
+
+@Suppress("UNUSED_PARAMETER")
+private fun isInitialEntry(data: dynamic): Boolean =
+    js("(() => { try { return data.isInitial === true; } catch (_) { return false; } })()")
+
+private fun dynamicToFiniteInt(value: dynamic): Int? =
+    (value as? Number)?.toDouble()?.takeIf { it.isFinite() }?.toInt()
 
 private fun dynamicToRoundedLong(value: dynamic): Long? =
     (value as? Number)?.toDouble()?.takeIf { it.isFinite() }?.roundToLong()

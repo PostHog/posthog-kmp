@@ -2,8 +2,10 @@ package com.posthog.kmp
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class PostHogConfigTest {
 
@@ -168,6 +170,67 @@ class PostHogConfigTest {
         fullA.requestBody = null
         fullA.requestHeaders?.set("x-custom", "1")
         assertEquals(false, fullA == fullB)
+    }
+
+    @Test
+    fun capturedNetworkRequestToStringDoesNotExposeHeaderOrBodyContents() {
+        val populated = CapturedNetworkRequest(
+            url = "https://api.example.com/login",
+            method = "POST",
+            statusCode = 200,
+            requestHeaders = mutableMapOf(
+                "x-api-key" to "super-secret-key",
+                "authorization" to "Bearer secret-token"
+            ),
+            responseHeaders = mutableMapOf("set-cookie" to "session=secret-cookie"),
+            requestBody = """{"password":"my-password"}""",
+            responseBody = """{"token":"my-response-token"}""",
+            timestamp = 1_760_000_000_000L,
+            duration = 125L,
+            transferSize = 2048L
+        )
+
+        val populatedText = populated.toString()
+        for (secret in listOf(
+            "x-api-key",
+            "super-secret-key",
+            "authorization",
+            "Bearer secret-token",
+            "set-cookie",
+            "session=secret-cookie",
+            "my-password",
+            "my-response-token"
+        )) {
+            assertFalse(populatedText.contains(secret), "toString must omit '$secret', got: $populatedText")
+        }
+        assertTrue(populatedText.contains("url=https://api.example.com/login"))
+        assertTrue(populatedText.contains("method=POST"))
+        assertTrue(populatedText.contains("statusCode=200"))
+        assertTrue(populatedText.contains("requestHeadersCount=2"))
+        assertTrue(populatedText.contains("responseHeadersCount=1"))
+        assertTrue(populatedText.contains("requestBodyLength=${populated.requestBody!!.length}"))
+        assertTrue(populatedText.contains("responseBodyLength=${populated.responseBody!!.length}"))
+        assertTrue(populatedText.contains("timestamp=1760000000000"))
+        assertTrue(populatedText.contains("duration=125"))
+        assertTrue(populatedText.contains("transferSize=2048"))
+
+        val minimalText = CapturedNetworkRequest(url = "https://api.example.com/min").toString()
+        assertTrue(minimalText.contains("requestHeadersCount=null"))
+        assertTrue(minimalText.contains("responseHeadersCount=null"))
+        assertTrue(minimalText.contains("requestBodyLength=null"))
+        assertTrue(minimalText.contains("responseBodyLength=null"))
+
+        val emptyText = CapturedNetworkRequest(
+            url = "https://api.example.com/empty",
+            requestHeaders = mutableMapOf(),
+            responseHeaders = mutableMapOf(),
+            requestBody = "",
+            responseBody = ""
+        ).toString()
+        assertTrue(emptyText.contains("requestHeadersCount=0"))
+        assertTrue(emptyText.contains("responseHeadersCount=0"))
+        assertTrue(emptyText.contains("requestBodyLength=0"))
+        assertTrue(emptyText.contains("responseBodyLength=0"))
     }
 
     @Test

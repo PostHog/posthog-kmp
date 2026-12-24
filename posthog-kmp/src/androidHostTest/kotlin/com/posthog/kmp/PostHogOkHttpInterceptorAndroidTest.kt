@@ -111,6 +111,46 @@ class PostHogOkHttpInterceptorAndroidTest {
     }
 
     @Test
+    fun throwingMaskCallbackDropsOnlyFailingRecordWithoutAffectingHttpResponses() {
+        val callerThread = Thread.currentThread()
+        val callbackThreads = CopyOnWriteArrayList<Thread>()
+        val kmpConfig = PostHogConfig("phc_test_throwing_mask") {
+            preloadFeatureFlags = false
+            flushAt = 1000
+            sessionReplay {
+                captureNetworkTelemetry = true
+                maskCapturedNetworkRequest = { captured ->
+                    callbackThreads.add(Thread.currentThread())
+                    if (captured.url.contains("/throw")) {
+                        error("boom")
+                    }
+                    captured
+                }
+            }
+        }
+        val (instance, recorder) = createActiveReplayInstance(kmpConfig)
+        currentConfig = kmpConfig
+        postHogInstance = instance
+
+        val interceptor = PostHogOkHttpInterceptor()
+        val throwRequest = Request.Builder().url("https://api.example.com/throw").build()
+        val throwResponse = interceptor.intercept(FakeChain(throwRequest, okResponse(throwRequest, """{"endpoint":"throw"}""")))
+        assertEquals(200, throwResponse.code)
+        assertEquals("""{"endpoint":"throw"}""", throwResponse.body?.string())
+
+        val okRequest = Request.Builder().url("https://api.example.com/ok").build()
+        val okResponse = interceptor.intercept(FakeChain(okRequest, okResponse(okRequest, """{"endpoint":"ok"}""")))
+        assertEquals(200, okResponse.code)
+        assertEquals("""{"endpoint":"ok"}""", okResponse.body?.string())
+
+        assertTrue(recorder.awaitEvent(timeoutMs = 3_000), "non-throwing request must still be recorded")
+        assertEquals(2, callbackThreads.size)
+        assertTrue(callbackThreads.all { it !== callerThread }, "maskCapturedNetworkRequest must run off the caller thread")
+        assertEquals(1, recorder.events.size)
+        assertEquals("https://api.example.com/ok", recorder.firstRecordedRequest()["name"])
+    }
+
+    @Test
     fun respectsConstructorCaptureNetworkTelemetryFalse() {
         val kmpConfig = PostHogConfig("phc_test_ctor_false") {
             preloadFeatureFlags = false

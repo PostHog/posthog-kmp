@@ -17,7 +17,10 @@ class PostHogJsSessionReplayTest {
         currentConfig = null
     }
 
-    private fun setupAndCaptureOptions(configure: SessionReplayConfig.Builder.() -> Unit): dynamic {
+    private fun setupAndCaptureOptions(
+        debug: Boolean = false,
+        configure: SessionReplayConfig.Builder.() -> Unit
+    ): dynamic {
         var options: dynamic = null
         val fakeJs: dynamic = js("{}")
         fakeJs.init = { _: String, initOptions: dynamic -> options = initOptions }
@@ -26,6 +29,7 @@ class PostHogJsSessionReplayTest {
 
         PostHog.setup(
             PostHogConfig("key") {
+                this.debug = debug
                 sessionReplay(configure)
             },
             PostHogContext()
@@ -249,14 +253,198 @@ class PostHogJsSessionReplayTest {
     }
 
     @Test
-    fun maskCapturedNetworkRequestFnPropagatesExceptionsToPostHogJs() {
+    fun maskCapturedNetworkRequestFnReadsResponseStatusAndPreservesSentinels() {
+        val observedStatuses = mutableListOf<Int?>()
+        val identityFn = setupAndCaptureOptions {
+            maskCapturedNetworkRequest = { request ->
+                observedStatuses.add(request.statusCode)
+                request
+            }
+        }["session_recording"]["maskCapturedNetworkRequestFn"]
+
+        val observerKept = identityFn(js("({ name: 'https://api.example.com/404', entryType: 'resource', responseStatus: 404 })"))
+        assertEquals(404, observerKept.responseStatus as Int)
+        assertFalse(hasOwnProperty(observerKept, "status"))
+
+        val observerUndefinedStatus = identityFn(
+            js("({ name: 'https://api.example.com/404b', entryType: 'resource', status: undefined, responseStatus: 404 })")
+        )
+        assertEquals(404, observerUndefinedStatus.responseStatus as Int)
+        assertFalse(hasOwnProperty(observerUndefinedStatus, "status"))
+
+        val observerSentinel = identityFn(
+            js("({ name: 'https://api.example.com/opaque', entryType: 'resource', responseStatus: 0, status: undefined })")
+        )
+        assertEquals(0, observerSentinel.responseStatus as Int)
+        assertFalse(hasOwnProperty(observerSentinel, "status"))
+
+        val fetchSentinel = identityFn(
+            js("({ name: 'https://api.example.com/failed', method: 'GET', status: 0, responseStatus: 0 })")
+        )
+        assertEquals(0, fetchSentinel.status as Int)
+        assertEquals(0, fetchSentinel.responseStatus as Int)
+
+        val precedenceEntry = identityFn(
+            js("({ name: 'https://api.example.com/precedence', method: 'GET', status: 0, responseStatus: 200 })")
+        )
+        assertEquals(0, precedenceEntry.status as Int)
+        assertFalse(hasOwnProperty(precedenceEntry, "responseStatus"))
+
+        val disagreeingEntry = identityFn(
+            js("({ name: 'https://api.example.com/disagree', method: 'GET', status: 503, responseStatus: 200 })")
+        )
+        assertEquals(503, disagreeingEntry.status as Int)
+        assertFalse(hasOwnProperty(disagreeingEntry, "responseStatus"))
+
+        val nonFiniteResponseStatus = identityFn(
+            js("({ name: 'https://api.example.com/nan', entryType: 'resource', responseStatus: NaN })")
+        )
+        assertFalse(hasOwnProperty(nonFiniteResponseStatus, "status"))
+        assertFalse(hasOwnProperty(nonFiniteResponseStatus, "responseStatus"))
+
+        assertEquals(listOf(404, 404, null, null, null, 503, null), observedStatuses)
+    }
+
+    @Test
+    fun maskCapturedNetworkRequestFnRedactsAndRewritesResponseStatus() {
+        val clearedObserved = mutableListOf<Int?>()
+        val clearFn = setupAndCaptureOptions {
+            maskCapturedNetworkRequest = { request ->
+                clearedObserved.add(request.statusCode)
+                request.apply { statusCode = null }
+            }
+        }["session_recording"]["maskCapturedNetworkRequestFn"]
+
+        val observerCleared = clearFn(
+            js("({ name: 'https://api.example.com/404', entryType: 'resource', responseStatus: 404 })")
+        )
+        assertFalse(hasOwnProperty(observerCleared, "status"))
+        assertFalse(hasOwnProperty(observerCleared, "responseStatus"))
+
+        val fetchCleared = clearFn(
+            js("({ name: 'https://api.example.com/ok', method: 'GET', status: 200, responseStatus: 200 })")
+        )
+        assertFalse(hasOwnProperty(fetchCleared, "status"))
+        assertFalse(hasOwnProperty(fetchCleared, "responseStatus"))
+        assertEquals<List<Int?>>(listOf(404, 200), clearedObserved)
+
+        val rewriteFn = setupAndCaptureOptions {
+            maskCapturedNetworkRequest = { request -> request.apply { statusCode = 299 } }
+        }["session_recording"]["maskCapturedNetworkRequestFn"]
+
+        val fetchRewritten = rewriteFn(
+            js("({ name: 'https://api.example.com/ok', method: 'GET', status: 200, responseStatus: 200 })")
+        )
+        assertEquals(299, fetchRewritten.status as Int)
+        assertFalse(hasOwnProperty(fetchRewritten, "responseStatus"))
+    }
+
+    @Test
+    fun maskCapturedNetworkRequestFnCatchesNonInitialThrowsAndPropagatesInitial() {
         val options = setupAndCaptureOptions {
             maskCapturedNetworkRequest = { throw IllegalStateException("boom") }
         }
         val maskFn = options["session_recording"]["maskCapturedNetworkRequestFn"]
 
+        assertNull(maskFn(js("({ name: 'https://app.example.com/dashboard' })")))
+        assertNull(maskFn(js("({ name: 'https://api.example.com/req', method: 'GET', isInitial: false })")))
+        assertNull(maskFn(js("({ name: 'https://api.example.com/req', method: 'GET', isInitial: 1 })")))
+        assertNull(maskFn(js("({ name: 'https://api.example.com/req', method: 'GET', isInitial: 'true' })")))
         assertFailsWith<IllegalStateException> {
-            maskFn(js("({ name: 'https://api.example.com/boom', isInitial: true })"))
+            maskFn(js("({ name: 'https://api.example.com/boom', entryType: 'navigation', isInitial: true })"))
         }
+    }
+
+    @Test
+    fun maskCapturedNetworkRequestFnLogsOncePerSetupOnlyInDebug() {
+        val capture = installJsConsoleErrorCapture()
+        try {
+            val debugFn = setupAndCaptureOptions(debug = true) {
+                maskCapturedNetworkRequest = throwingMask("secret-boom")
+            }["session_recording"]["maskCapturedNetworkRequestFn"]
+
+            assertNull(debugFn(js("({ name: 'https://app.example.com/dashboard' })")))
+            assertNull(debugFn(js("({ name: 'https://api.example.com/req', method: 'GET', isInitial: false })")))
+            assertEquals(1, capture.calls.length as Int)
+            assertEquals(
+                "[PostHog] maskCapturedNetworkRequest threw IllegalStateException; dropping network record.",
+                capture.calls[0] as String
+            )
+            assertFalse((capture.calls[0] as String).contains("secret-boom"))
+
+            val reSetupFn = setupAndCaptureOptions(debug = true) {
+                maskCapturedNetworkRequest = throwingMask("second-secret")
+            }["session_recording"]["maskCapturedNetworkRequestFn"]
+            assertNull(reSetupFn(js("({ name: 'https://app.example.com/dashboard' })")))
+            assertEquals(2, capture.calls.length as Int)
+
+            val quietFn = setupAndCaptureOptions(debug = false) {
+                maskCapturedNetworkRequest = throwingMask("quiet-secret")
+            }["session_recording"]["maskCapturedNetworkRequestFn"]
+            assertNull(quietFn(js("({ name: 'https://app.example.com/dashboard' })")))
+            assertEquals(2, capture.calls.length as Int)
+        } finally {
+            restoreJsConsoleError(capture)
+        }
+    }
+
+    @Test
+    fun maskCapturedNetworkRequestFnCatchesNonErrorJsThrowsAndLogsGenericType() {
+        val capture = installJsConsoleErrorCapture()
+        try {
+            val stringThrowFn = setupAndCaptureOptions(debug = true) {
+                maskCapturedNetworkRequest = { throwJsValue("string-boom") }
+            }["session_recording"]["maskCapturedNetworkRequestFn"]
+
+            assertNull(stringThrowFn(js("({ name: 'https://app.example.com/dashboard' })")))
+            assertNull(stringThrowFn(js("({ name: 'https://api.example.com/req', method: 'GET', isInitial: false })")))
+            assertEquals(1, capture.calls.length as Int)
+            assertEquals(
+                "[PostHog] maskCapturedNetworkRequest threw Exception; dropping network record.",
+                capture.calls[0] as String
+            )
+            assertFalse((capture.calls[0] as String).contains("string-boom"))
+            assertEquals(
+                "string-boom",
+                catchJsThrow(stringThrowFn, js("({ name: 'https://api.example.com/init', entryType: 'navigation', isInitial: true })")) as String
+            )
+
+            val objectThrowFn = setupAndCaptureOptions(debug = true) {
+                maskCapturedNetworkRequest = { throwJsValue(js("({ secret: 'nope' })")) }
+            }["session_recording"]["maskCapturedNetworkRequestFn"]
+            assertNull(objectThrowFn(js("({ name: 'https://app.example.com/dashboard' })")))
+            assertEquals(2, capture.calls.length as Int)
+            assertEquals(
+                "[PostHog] maskCapturedNetworkRequest threw Exception; dropping network record.",
+                capture.calls[1] as String
+            )
+            assertFalse((capture.calls[1] as String).contains("nope"))
+        } finally {
+            restoreJsConsoleError(capture)
+        }
+    }
+
+    @Suppress("UNUSED_PARAMETER")
+    private fun throwJsValue(value: dynamic): Nothing = js("throw value")
+
+    @Suppress("UNUSED_PARAMETER")
+    private fun catchJsThrow(fn: dynamic, entry: dynamic): dynamic =
+        js("(() => { try { fn(entry); return undefined; } catch (e) { return e; } })()")
+
+    private fun throwingMask(message: String): (CapturedNetworkRequest) -> CapturedNetworkRequest? =
+        { throw IllegalStateException(message) }
+
+    private fun installJsConsoleErrorCapture(): dynamic = js(
+        """(() => {
+            const original = console.error;
+            const calls = [];
+            console.error = (...args) => { calls.push(args.map(String).join(' | ')); };
+            return { original, calls };
+        })()"""
+    )
+
+    @Suppress("UNUSED_PARAMETER")
+    private fun restoreJsConsoleError(capture: dynamic) {
+        js("console.error = capture.original;")
     }
 }
