@@ -108,3 +108,7 @@ posthog-kmp@1.4.0:
   dir: ""
   intents:
     - learn-ai-event-cap
+posthog-kmp@1.5.0:
+  dir: ""
+  intents:
+    - kind-snakes-buy

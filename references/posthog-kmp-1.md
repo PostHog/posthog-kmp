@@ -826,6 +826,31 @@ Options for capturing one event. Create them with the CaptureOptions function. E
 - `val groups: Map<String, String>?`
 - `val timestamp: Long?`
 
+### `CapturedNetworkRequest`
+
+```kotlin
+class CapturedNetworkRequest @JvmOverloads constructor(var url: String, var method: String? = null, var statusCode: Int? = null, var requestHeaders: MutableMap<String, String>? = null, var responseHeaders: MutableMap<String, String>? = null, var requestBody: String? = null, var responseBody: String? = null, var timestamp: Long? = null, var duration: Long? = null, var transferSize: Long? = null)
+```
+
+A network request captured for session replay, passed to SessionReplayConfig.maskCapturedNetworkRequest after mandatory privacy cleaning has been applied.
+
+Mutate properties in place or return a new instance to customize what is recorded, or return `null` to drop the request from replay.
+
+toString summarizes request metadata, header counts, and body lengths without printing header or body contents.
+
+#### Properties
+
+- `var duration: Long?`: Request duration in milliseconds, or `null` when unavailable. On Android, clearing duration to `null` in SessionReplayConfig.maskCapturedNetworkRequest keeps the original duration.
+- `var method: String?`: HTTP request method (for example, `"GET"` or `"POST"`), or `null` when unavailable (such as browser initial performance entries and replay page URLs). On Android, clearing method to `null` in SessionReplayConfig.maskCapturedNetworkRequest keeps the original method.
+- `var requestBody: String?`: Captured request body string (or a size or deny-list placeholder), or `null` when body capture is disabled, absent, or ineligible.
+- `var requestHeaders: MutableMap<String, String>?`: Captured request headers (lowercase names on mobile) with sensitive values replaced by `"redacted"`, or `null` when header capture is disabled or unavailable.
+- `var responseBody: String?`: Captured response body string (or a size or deny-list placeholder), or `null` when body capture is disabled, absent, incomplete, or ineligible.
+- `var responseHeaders: MutableMap<String, String>?`: Captured response headers (lowercase names on mobile) with sensitive values replaced by `"redacted"`, or `null` when header capture is disabled or no response was received.
+- `var statusCode: Int?`: HTTP response status code, or `null` when no response was received or the status is unavailable (such as opaque cross-origin responses or replay page URLs on web).
+- `var timestamp: Long?`: Request start timestamp in epoch milliseconds, or `null` when unavailable. Clearing timestamp to `null` in SessionReplayConfig.maskCapturedNetworkRequest keeps the original timestamp on all platforms.
+- `var transferSize: Long?`: Transfer size in bytes, or `null` when unknown or omitted.
+- `var url: String`: Recorded request URL with any embedded user credentials and `#fragment` already removed on mobile.
+
 ### `ErrorTrackingConfig`
 
 ```kotlin
@@ -1082,6 +1107,26 @@ subscription.unsubscribe()
 
 - `fun unsubscribe()`: Stops the callback from being invoked. Calling it more than once has no effect.
 
+### `PostHogOkHttpInterceptor`
+
+```kotlin
+class PostHogOkHttpInterceptor @JvmOverloads constructor(captureNetworkTelemetry: Boolean = true) : Interceptor
+```
+
+OkHttp Interceptor tied to the PostHog KMP SDK instance on Android.
+
+Attach this interceptor to your `OkHttpClient` (before or after PostHog.setup) to capture network timing, headers, bodies, and SessionReplayConfig.maskCapturedNetworkRequest for session replay. When SessionReplayConfig.captureNetworkBodies is enabled, register it as the last application interceptor (after any interceptor that inspects concrete `RequestBody` subclasses such as `MultipartBody`).
+
+Before PostHog.setup or after PostHog.close, requests pass through unmodified. Network telemetry is captured only when both captureNetworkTelemetry and SessionReplayConfig.captureNetworkTelemetry are `true`, remote session replay settings allow it, and session replay is active.
+
+#### Parameters
+
+- `captureNetworkTelemetry`: Whether to capture network timing telemetry for session replay. Defaults to `true`.
+
+#### Functions
+
+- `fun intercept(chain: Interceptor.Chain): Response`
+
 ### `SessionReplayConfig`
 
 ```kotlin
@@ -1094,10 +1139,13 @@ Session replay options, set with PostHogConfig.Builder.sessionReplay. Each prope
 
 - `val captureLogcat: Boolean`
 - `val captureLogs: Boolean`
+- `val captureNetworkBodies: Boolean`
+- `val captureNetworkHeaders: Boolean`
 - `val captureNetworkTelemetry: Boolean`
 - `val enabled: Boolean`
 - `val iosCaptureMethod: IosCaptureMethod`
 - `val maskAllImages: Boolean`
 - `val maskAllTextInputs: Boolean`
+- `val maskCapturedNetworkRequest: (CapturedNetworkRequest) -> CapturedNetworkRequest??`
 - `val throttleDelayMs: Long`
 - `val verifyScreenshotMaskAlignment: Boolean`
