@@ -131,21 +131,10 @@ class PostHogWasmJsTest {
                         PostHogContext()
                     )
 
-                    assertEquals(
-                        telemetry,
-                        readDeepBoolean(fakePostHog, "options", "capture_performance", "network_timing"),
-                        "telemetry=$telemetry headers=$headers bodies=$bodies"
-                    )
-                    assertEquals(
-                        headers,
-                        readDeepBoolean(fakePostHog, "options", "session_recording", "recordHeaders"),
-                        "telemetry=$telemetry headers=$headers bodies=$bodies"
-                    )
-                    assertEquals(
-                        bodies,
-                        readDeepBoolean(fakePostHog, "options", "session_recording", "recordBody"),
-                        "telemetry=$telemetry headers=$headers bodies=$bodies"
-                    )
+                    val caseLabel = "telemetry=$telemetry headers=$headers bodies=$bodies"
+                    assertDeepBoolean(fakePostHog, "options", "capture_performance", "network_timing", telemetry, caseLabel)
+                    assertDeepBoolean(fakePostHog, "options", "session_recording", "recordHeaders", telemetry && headers, caseLabel)
+                    assertDeepBoolean(fakePostHog, "options", "session_recording", "recordBody", telemetry && bodies, caseLabel)
                     assertFalse(
                         hasDeepJsProperty(readNestedObject(fakePostHog, "options"), "session_recording", "networkCaptureConfig"),
                         "networkCaptureConfig is not a valid posthog-js option"
@@ -158,6 +147,9 @@ class PostHogWasmJsTest {
             }
         }
     }
+
+    @Test
+    fun setupDisablesHeadersAndBodiesWhenCaptureNetworkTelemetryIsFalse() = verifyTelemetryFalseDisablesHeadersAndBodies()
 
     @Test
     fun setupBridgesMaskCapturedNetworkRequestFn() {
@@ -834,9 +826,45 @@ private fun verifyMaskFailureLogOnce() {
     }
 }
 
-private fun setupWasmMaskCallback(
+private fun verifyTelemetryFalseDisablesHeadersAndBodies() {
+    val telemetryOffOnly = setupWasmSessionReplay { captureNetworkTelemetry = false }
+    assertDeepBoolean(telemetryOffOnly, "options", "capture_performance", "network_timing", false)
+    assertDeepBoolean(telemetryOffOnly, "options", "session_recording", "recordHeaders", false)
+    assertDeepBoolean(telemetryOffOnly, "options", "session_recording", "recordBody", false)
+
+    val telemetryOffWithPayloads = setupWasmSessionReplay {
+        captureNetworkTelemetry = false
+        captureNetworkHeaders = true
+        captureNetworkBodies = true
+    }
+    assertDeepBoolean(telemetryOffWithPayloads, "options", "capture_performance", "network_timing", false)
+    assertDeepBoolean(telemetryOffWithPayloads, "options", "session_recording", "recordHeaders", false)
+    assertDeepBoolean(telemetryOffWithPayloads, "options", "session_recording", "recordBody", false)
+
+    val telemetryOnOnly = setupWasmSessionReplay { captureNetworkTelemetry = true }
+    assertDeepBoolean(telemetryOnOnly, "options", "capture_performance", "network_timing", true)
+    assertFalse(hasDeepJsProperty(readNestedObject(telemetryOnOnly, "options"), "session_recording", "recordHeaders"))
+    assertFalse(hasDeepJsProperty(readNestedObject(telemetryOnOnly, "options"), "session_recording", "recordBody"))
+}
+
+private fun isDeepJsBoolean(target: PostHogJsApi, parent: String, child: String, key: String): Boolean =
+    js("Object.prototype.hasOwnProperty.call(target[parent][child], key) && typeof target[parent][child][key] === 'boolean'")
+
+private fun assertDeepBoolean(
+    target: PostHogJsApi,
+    parent: String,
+    child: String,
+    key: String,
+    expected: Boolean,
+    message: String? = null
+) {
+    assertTrue(isDeepJsBoolean(target, parent, child, key), message ?: "$parent.$child.$key must be an explicit boolean")
+    assertEquals(expected, readDeepBoolean(target, parent, child, key), message)
+}
+
+private fun setupWasmSessionReplay(
     debug: Boolean = false,
-    maskCallback: (CapturedNetworkRequest) -> CapturedNetworkRequest?
+    configure: SessionReplayConfig.Builder.() -> Unit
 ): PostHogJsApi {
     val fake = createFakePostHog()
     mockPostHogWasmJs = fake
@@ -844,11 +872,18 @@ private fun setupWasmMaskCallback(
     PostHog.setup(
         PostHogConfig("phc_test") {
             this.debug = debug
-            sessionReplay { maskCapturedNetworkRequest = maskCallback }
+            sessionReplay(configure)
         },
         PostHogContext()
     )
     return fake
+}
+
+private fun setupWasmMaskCallback(
+    debug: Boolean = false,
+    maskCallback: (CapturedNetworkRequest) -> CapturedNetworkRequest?
+): PostHogJsApi = setupWasmSessionReplay(debug = debug) {
+    maskCapturedNetworkRequest = maskCallback
 }
 
 private fun throwingWasmMask(message: String): (CapturedNetworkRequest) -> CapturedNetworkRequest? =

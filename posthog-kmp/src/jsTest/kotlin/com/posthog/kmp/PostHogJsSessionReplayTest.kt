@@ -83,12 +83,12 @@ class PostHogJsSessionReplayTest {
                         "telemetry=$telemetry headers=$headers bodies=$bodies"
                     )
                     assertEquals(
-                        headers,
+                        telemetry && headers,
                         recording["recordHeaders"] as Boolean,
                         "telemetry=$telemetry headers=$headers bodies=$bodies"
                     )
                     assertEquals(
-                        bodies,
+                        telemetry && bodies,
                         recording["recordBody"] as Boolean,
                         "telemetry=$telemetry headers=$headers bodies=$bodies"
                     )
@@ -103,6 +103,32 @@ class PostHogJsSessionReplayTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun setupDisablesHeadersAndBodiesWhenCaptureNetworkTelemetryIsFalse() {
+        val telemetryOffOnly = setupAndCaptureOptions {
+            captureNetworkTelemetry = false
+        }
+        assertFalse(telemetryOffOnly["capture_performance"]["network_timing"] as Boolean)
+        assertFalse(telemetryOffOnly["session_recording"]["recordHeaders"] as Boolean)
+        assertFalse(telemetryOffOnly["session_recording"]["recordBody"] as Boolean)
+
+        val telemetryOffWithPayloads = setupAndCaptureOptions {
+            captureNetworkTelemetry = false
+            captureNetworkHeaders = true
+            captureNetworkBodies = true
+        }
+        assertFalse(telemetryOffWithPayloads["capture_performance"]["network_timing"] as Boolean)
+        assertFalse(telemetryOffWithPayloads["session_recording"]["recordHeaders"] as Boolean)
+        assertFalse(telemetryOffWithPayloads["session_recording"]["recordBody"] as Boolean)
+
+        val telemetryOnOnly = setupAndCaptureOptions {
+            captureNetworkTelemetry = true
+        }
+        assertTrue(telemetryOnOnly["capture_performance"]["network_timing"] as Boolean)
+        assertFalse(hasOwnProperty(telemetryOnOnly["session_recording"], "recordHeaders"))
+        assertFalse(hasOwnProperty(telemetryOnOnly["session_recording"], "recordBody"))
     }
 
     @Test

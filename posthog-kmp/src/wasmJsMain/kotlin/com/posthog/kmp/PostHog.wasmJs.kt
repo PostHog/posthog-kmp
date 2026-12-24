@@ -68,11 +68,12 @@ private fun configureSessionRecording(options: JsAny, config: SessionReplayConfi
     val sessionRecording = createJsObject()
     setJsProperty(sessionRecording, "maskAllInputs", config.maskAllTextInputs.toJsBoolean())
     setJsProperty(sessionRecording, "maskAllImages", config.maskAllImages.toJsBoolean())
-    if (config.isCaptureNetworkHeadersSet) {
-        setJsProperty(sessionRecording, "recordHeaders", config.captureNetworkHeaders.toJsBoolean())
+    val disableNetworkCapture = config.isCaptureNetworkTelemetrySet && !config.captureNetworkTelemetry
+    if (disableNetworkCapture || config.isCaptureNetworkHeadersSet) {
+        setJsProperty(sessionRecording, "recordHeaders", (!disableNetworkCapture && config.captureNetworkHeaders).toJsBoolean())
     }
-    if (config.isCaptureNetworkBodiesSet) {
-        setJsProperty(sessionRecording, "recordBody", config.captureNetworkBodies.toJsBoolean())
+    if (disableNetworkCapture || config.isCaptureNetworkBodiesSet) {
+        setJsProperty(sessionRecording, "recordBody", (!disableNetworkCapture && config.captureNetworkBodies).toJsBoolean())
     }
     config.maskCapturedNetworkRequest?.let { maskCallback ->
         var failureLogged = false

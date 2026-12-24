@@ -57,31 +57,7 @@ internal actual fun platformSetup(config: PostHogConfig, context: PostHogContext
         PersonProfiles.NEVER -> "never"
     }
     
-    config.sessionReplay?.let { sessionConfig ->
-        if (sessionConfig.enabled) {
-            if (sessionConfig.isCaptureNetworkTelemetrySet) {
-                options["capture_performance"] = js("{}")
-                options["capture_performance"]["network_timing"] = sessionConfig.captureNetworkTelemetry
-            }
-
-            options["session_recording"] = js("{}")
-            options["session_recording"]["maskAllInputs"] = sessionConfig.maskAllTextInputs
-            options["session_recording"]["maskAllImages"] = sessionConfig.maskAllImages
-            if (sessionConfig.isCaptureNetworkHeadersSet) {
-                options["session_recording"]["recordHeaders"] = sessionConfig.captureNetworkHeaders
-            }
-            if (sessionConfig.isCaptureNetworkBodiesSet) {
-                options["session_recording"]["recordBody"] = sessionConfig.captureNetworkBodies
-            }
-            sessionConfig.maskCapturedNetworkRequest?.let { maskCallback ->
-                val logFailure = createMaskFailureLogger(config.debug)
-                options["session_recording"]["maskCapturedNetworkRequestFn"] = { data: dynamic ->
-                    processMaskCapturedNetworkRequest(maskCallback, data, logFailure)
-                }
-            }
-            options["session_recording"]["captureLogs"] = sessionConfig.captureLogs
-        }
-    }
+    config.sessionReplay?.takeIf { it.enabled }?.let { configureSessionRecording(options, it, config.debug) }
 
     // advanced_disable_feature_flags (without _on_first_load) would disable flag evaluation permanently
     options["advanced_disable_feature_flags_on_first_load"] = !config.preloadFeatureFlags
@@ -472,6 +448,34 @@ internal actual fun platformSetDebug(enabled: Boolean) {
 
 private fun logError(operation: String, error: Throwable) {
     console.error("[PostHog] $operation failed", error)
+}
+
+private fun configureSessionRecording(options: dynamic, sessionConfig: SessionReplayConfig, debug: Boolean) {
+    if (sessionConfig.isCaptureNetworkTelemetrySet) {
+        options["capture_performance"] = js("{}")
+        options["capture_performance"]["network_timing"] = sessionConfig.captureNetworkTelemetry
+    }
+
+    options["session_recording"] = js("{}")
+    options["session_recording"]["maskAllInputs"] = sessionConfig.maskAllTextInputs
+    options["session_recording"]["maskAllImages"] = sessionConfig.maskAllImages
+    val disableNetworkCapture =
+        sessionConfig.isCaptureNetworkTelemetrySet && !sessionConfig.captureNetworkTelemetry
+    if (disableNetworkCapture || sessionConfig.isCaptureNetworkHeadersSet) {
+        options["session_recording"]["recordHeaders"] =
+            !disableNetworkCapture && sessionConfig.captureNetworkHeaders
+    }
+    if (disableNetworkCapture || sessionConfig.isCaptureNetworkBodiesSet) {
+        options["session_recording"]["recordBody"] =
+            !disableNetworkCapture && sessionConfig.captureNetworkBodies
+    }
+    sessionConfig.maskCapturedNetworkRequest?.let { maskCallback ->
+        val logFailure = createMaskFailureLogger(debug)
+        options["session_recording"]["maskCapturedNetworkRequestFn"] = { data: dynamic ->
+            processMaskCapturedNetworkRequest(maskCallback, data, logFailure)
+        }
+    }
+    options["session_recording"]["captureLogs"] = sessionConfig.captureLogs
 }
 
 private fun createMaskFailureLogger(debug: Boolean): (dynamic) -> Unit {

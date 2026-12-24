@@ -445,7 +445,9 @@ public class SessionReplayConfig private constructor(builder: Builder) {
          * its constructor flag is `true`.
          * On web (JS and Wasm), maps to `capture_performance.network_timing` only when explicitly
          * set, overriding the project's remote setting; leaving it unset follows the project's
-         * remote setting.
+         * remote setting. Setting it to `false` on web also sets `session_recording.recordHeaders`
+         * and `session_recording.recordBody` to `false` so network capture turns off completely
+         * even if remote header or body capture is enabled.
          */
         public var captureNetworkTelemetry: Boolean = true
             set(value) {
@@ -461,8 +463,9 @@ public class SessionReplayConfig private constructor(builder: Builder) {
          * replay settings to be enabled, in addition to network timing capture and active session replay.
          * Sensitive header values are replaced with `"redacted"` before [maskCapturedNetworkRequest] runs.
          * On Android, attach `com.posthog.kmp.PostHogOkHttpInterceptor` to your `OkHttpClient`.
-         * On web (JS and Wasm), maps to `session_recording.recordHeaders` only when explicitly set,
-         * overriding the project's remote setting; leaving it unset follows the project's remote setting.
+         * On web (JS and Wasm), maps to `session_recording.recordHeaders` only when explicitly set
+         * (unless [captureNetworkTelemetry] is explicitly set to `false`), overriding the project's
+         * remote setting; leaving it unset follows the project's remote setting.
          */
         public var captureNetworkHeaders: Boolean = false
             set(value) {
@@ -478,8 +481,9 @@ public class SessionReplayConfig private constructor(builder: Builder) {
          * replay settings to be enabled, in addition to network timing capture and active session replay.
          * When [maskCapturedNetworkRequest] is `null`, the underlying SDK applies its default body scrubber.
          * On Android, attach `com.posthog.kmp.PostHogOkHttpInterceptor` to your `OkHttpClient`.
-         * On web (JS and Wasm), maps to `session_recording.recordBody` only when explicitly set,
-         * overriding the project's remote setting; leaving it unset follows the project's remote setting.
+         * On web (JS and Wasm), maps to `session_recording.recordBody` only when explicitly set
+         * (unless [captureNetworkTelemetry] is explicitly set to `false`), overriding the project's
+         * remote setting; leaving it unset follows the project's remote setting.
          */
         public var captureNetworkBodies: Boolean = false
             set(value) {
