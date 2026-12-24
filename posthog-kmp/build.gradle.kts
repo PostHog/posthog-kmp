@@ -128,6 +128,13 @@ kotlin {
             dependsOn(jvmCommonMain)
             dependencies {
                 implementation(libs.posthog.android)
+                compileOnly(libs.okhttp)
+            }
+        }
+
+        getByName("androidHostTest") {
+            dependencies {
+                implementation(libs.okhttp)
             }
         }
 

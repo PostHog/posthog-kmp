@@ -300,9 +300,11 @@ internal actual fun platformFlush() {
 }
 
 internal actual fun platformClose() {
-    postHogInstance?.close()
+    val previous = postHogInstance
     postHogInstance = null
+    postHogNetworkBinding = null
     appLanguage = null
+    previous?.close()
 }
 
 internal actual fun platformSetDebug(enabled: Boolean) {

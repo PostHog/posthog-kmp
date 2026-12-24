@@ -2,6 +2,8 @@
 
 package com.posthog.kmp
 
+import kotlin.math.roundToLong
+
 /**
  * JavaScript implementation using the official posthog-js library.
  *
@@ -55,17 +57,7 @@ internal actual fun platformSetup(config: PostHogConfig, context: PostHogContext
         PersonProfiles.NEVER -> "never"
     }
     
-    config.sessionReplay?.let { sessionConfig ->
-        if (sessionConfig.enabled) {
-            options["session_recording"] = js("{}")
-            options["session_recording"]["maskAllInputs"] = sessionConfig.maskAllTextInputs
-            options["session_recording"]["maskAllImages"] = sessionConfig.maskAllImages
-
-            options["session_recording"]["networkCaptureConfig"] = js("{}")
-            options["session_recording"]["networkCaptureConfig"]["recordHeaders"] = sessionConfig.captureNetworkTelemetry
-            options["session_recording"]["captureLogs"] = sessionConfig.captureLogs
-        }
-    }
+    config.sessionReplay?.takeIf { it.enabled }?.let { configureSessionRecording(options, it, config.debug) }
 
     // advanced_disable_feature_flags (without _on_first_load) would disable flag evaluation permanently
     options["advanced_disable_feature_flags_on_first_load"] = !config.preloadFeatureFlags
@@ -458,6 +450,161 @@ private fun logError(operation: String, error: Throwable) {
     console.error("[PostHog] $operation failed", error)
 }
 
+private fun configureSessionRecording(options: dynamic, sessionConfig: SessionReplayConfig, debug: Boolean) {
+    if (sessionConfig.isCaptureNetworkTelemetrySet) {
+        options["capture_performance"] = js("{}")
+        options["capture_performance"]["network_timing"] = sessionConfig.captureNetworkTelemetry
+    }
+
+    options["session_recording"] = js("{}")
+    options["session_recording"]["maskAllInputs"] = sessionConfig.maskAllTextInputs
+    options["session_recording"]["maskAllImages"] = sessionConfig.maskAllImages
+    val disableNetworkCapture =
+        sessionConfig.isCaptureNetworkTelemetrySet && !sessionConfig.captureNetworkTelemetry
+    if (disableNetworkCapture || sessionConfig.isCaptureNetworkHeadersSet) {
+        options["session_recording"]["recordHeaders"] =
+            !disableNetworkCapture && sessionConfig.captureNetworkHeaders
+    }
+    if (disableNetworkCapture || sessionConfig.isCaptureNetworkBodiesSet) {
+        options["session_recording"]["recordBody"] =
+            !disableNetworkCapture && sessionConfig.captureNetworkBodies
+    }
+    sessionConfig.maskCapturedNetworkRequest?.let { maskCallback ->
+        val logFailure = createMaskFailureLogger(debug)
+        options["session_recording"]["maskCapturedNetworkRequestFn"] = { data: dynamic ->
+            processMaskCapturedNetworkRequest(maskCallback, data, logFailure)
+        }
+    }
+    options["session_recording"]["captureLogs"] = sessionConfig.captureLogs
+}
+
+private fun createMaskFailureLogger(debug: Boolean): (dynamic) -> Unit {
+    var failureLogged = false
+    return { error ->
+        if (debug && !failureLogged) {
+            failureLogged = true
+            console.error(maskFailureMessage(error))
+        }
+    }
+}
+
+private fun maskFailureMessage(error: dynamic): String {
+    val typeName = (error as? Throwable)?.let { it::class.simpleName } ?: "Exception"
+    return "[PostHog] maskCapturedNetworkRequest threw $typeName; dropping network record."
+}
+
+private fun processMaskCapturedNetworkRequest(
+    maskCallback: (CapturedNetworkRequest) -> CapturedNetworkRequest?,
+    data: dynamic,
+    logFailure: (dynamic) -> Unit
+): dynamic {
+    if (data == null || data == undefined) return null
+    return try {
+        val initialTimestamp = dynamicToRoundedLong(data.timestamp)
+        val initialDuration = dynamicToRoundedLong(data.duration)
+        val initialTransferSize = dynamicToRoundedLong(data.transferSize)
+        val rawStatus = dynamicToFiniteInt(data.status)
+        val rawResponseStatus = dynamicToFiniteInt(data.responseStatus)
+        val initialStatusCode = (rawStatus ?: rawResponseStatus)?.takeIf { it > 0 }
+        val input = CapturedNetworkRequest(
+            url = data.name as? String ?: "",
+            method = data.method as? String,
+            statusCode = initialStatusCode,
+            requestHeaders = dynamicToStringMap(data.requestHeaders),
+            responseHeaders = dynamicToStringMap(data.responseHeaders),
+            requestBody = data.requestBody as? String,
+            responseBody = data.responseBody as? String,
+            timestamp = initialTimestamp,
+            duration = initialDuration,
+            transferSize = initialTransferSize
+        )
+        val masked = maskCallback(input) ?: return null
+        data.name = masked.url
+        setOrDeleteJsProperty(data, "method", masked.method)
+        applyMaskedStatus(data, masked.statusCode, initialStatusCode, rawStatus, rawResponseStatus)
+        setOrDeleteJsProperty(data, "requestHeaders", masked.requestHeaders?.toJsObject())
+        setOrDeleteJsProperty(data, "responseHeaders", masked.responseHeaders?.toJsObject())
+        setOrDeleteJsProperty(data, "requestBody", masked.requestBody)
+        setOrDeleteJsProperty(data, "responseBody", masked.responseBody)
+        masked.timestamp?.let {
+            if (it != initialTimestamp) {
+                data.timestamp = it.toDouble()
+            }
+        }
+        if (masked.duration != initialDuration) {
+            setOrDeleteJsProperty(data, "duration", masked.duration?.toDouble())
+        }
+        if (masked.transferSize != initialTransferSize) {
+            setOrDeleteJsProperty(data, "transferSize", masked.transferSize?.toDouble())
+        }
+        data
+    } catch (error: dynamic) {
+        if (isInitialEntry(data)) throw error
+        logFailure(error)
+        null
+    }
+}
+
+private fun applyMaskedStatus(
+    data: dynamic,
+    maskedStatusCode: Int?,
+    initialStatusCode: Int?,
+    rawStatus: Int?,
+    rawResponseStatus: Int?
+) {
+    if (maskedStatusCode != initialStatusCode) {
+        setOrDeleteJsProperty(data, "status", maskedStatusCode)
+        deleteJsProperty(data, "responseStatus")
+    } else {
+        if (rawStatus == null) {
+            deleteJsProperty(data, "status")
+        }
+        if (rawResponseStatus == null || (rawStatus != null && rawResponseStatus != rawStatus)) {
+            deleteJsProperty(data, "responseStatus")
+        }
+    }
+}
+
+@Suppress("UNUSED_PARAMETER")
+private fun isInitialEntry(data: dynamic): Boolean =
+    js("(() => { try { return data.isInitial === true; } catch (_) { return false; } })()")
+
+private fun dynamicToFiniteInt(value: dynamic): Int? =
+    (value as? Number)?.toDouble()?.takeIf { it.isFinite() }?.toInt()
+
+private fun dynamicToRoundedLong(value: dynamic): Long? =
+    (value as? Number)?.toDouble()?.takeIf { it.isFinite() }?.roundToLong()
+
+private fun dynamicToStringMap(value: dynamic): MutableMap<String, String>? {
+    if (!isPlainJsObject(value)) return null
+    val keys: Array<String> = js("Object.keys(value)")
+    val result = LinkedHashMap<String, String>(keys.size)
+    for (key in keys) {
+        val headerValue = value[key]
+        if (headerValue != null && !isUndefined(headerValue)) {
+            result[key] = headerValue.toString()
+        }
+    }
+    return result
+}
+
+@Suppress("UNUSED_PARAMETER")
+private fun isPlainJsObject(value: dynamic): Boolean =
+    js("typeof value === 'object' && value !== null && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)")
+
+private fun setOrDeleteJsProperty(target: dynamic, key: String, value: dynamic) {
+    if (value == null) {
+        deleteJsProperty(target, key)
+    } else {
+        target[key] = value
+    }
+}
+
+@Suppress("UNUSED_PARAMETER")
+private fun deleteJsProperty(target: dynamic, key: String) {
+    js("delete target[key]")
+}
+
 private fun processBeforeSend(config: PostHogConfig, captureResult: dynamic): dynamic {
     if (captureResult == null || captureResult == undefined) return null
 
@@ -507,7 +654,7 @@ private fun dynamicToKotlinValue(value: dynamic): Any? {
                 val length = value.length as Int
                 List(length) { index -> dynamicToKotlinValue(value[index]) }
             }
-            js("Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null") as Boolean -> {
+            isPlainJsObject(value) -> {
                 dynamicToMap(value)
             }
             else -> value

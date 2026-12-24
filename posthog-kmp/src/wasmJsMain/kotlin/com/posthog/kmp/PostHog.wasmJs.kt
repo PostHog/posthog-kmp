@@ -3,6 +3,8 @@
 
 package com.posthog.kmp
 
+import kotlin.math.roundToLong
+
 /** Kotlin/Wasm implementation backed by the official posthog-js package. */
 
 internal var mockPostHogWasmJs: PostHogJsApi? = null
@@ -33,7 +35,7 @@ internal actual fun platformSetup(config: PostHogConfig, context: PostHogContext
     if (config.beforeSend.isNotEmpty()) {
         setBeforeSendCallback(options) { captureResult -> processBeforeSend(config, captureResult) }
     }
-    config.sessionReplay?.takeIf { it.enabled }?.let { configureSessionRecording(options, it) }
+    config.sessionReplay?.takeIf { it.enabled }?.let { configureSessionRecording(options, it, config.debug) }
 
     PostHogJs.init(config.projectToken, options)
     overrideSdkInfo(PostHogJs, "posthog-kmp", PostHogKmpVersion.VERSION)
@@ -56,15 +58,36 @@ private fun PersonProfiles.postHogValue(): String = when (this) {
     PersonProfiles.NEVER -> "never"
 }
 
-private fun configureSessionRecording(options: JsAny, config: SessionReplayConfig) {
+private fun configureSessionRecording(options: JsAny, config: SessionReplayConfig, debug: Boolean) {
+    if (config.isCaptureNetworkTelemetrySet) {
+        val capturePerformance = createJsObject()
+        setJsProperty(capturePerformance, "network_timing", config.captureNetworkTelemetry.toJsBoolean())
+        setJsProperty(options, "capture_performance", capturePerformance)
+    }
+
     val sessionRecording = createJsObject()
     setJsProperty(sessionRecording, "maskAllInputs", config.maskAllTextInputs.toJsBoolean())
     setJsProperty(sessionRecording, "maskAllImages", config.maskAllImages.toJsBoolean())
+    val disableNetworkCapture = config.isCaptureNetworkTelemetrySet && !config.captureNetworkTelemetry
+    if (disableNetworkCapture || config.isCaptureNetworkHeadersSet) {
+        setJsProperty(sessionRecording, "recordHeaders", (!disableNetworkCapture && config.captureNetworkHeaders).toJsBoolean())
+    }
+    if (disableNetworkCapture || config.isCaptureNetworkBodiesSet) {
+        setJsProperty(sessionRecording, "recordBody", (!disableNetworkCapture && config.captureNetworkBodies).toJsBoolean())
+    }
+    config.maskCapturedNetworkRequest?.let { maskCallback ->
+        var failureLogged = false
+        val logFailure: (Throwable) -> Unit = { error ->
+            if (debug && !failureLogged) {
+                failureLogged = true
+                logWasmError(maskFailureMessage(error))
+            }
+        }
+        setMaskCapturedNetworkRequestCallback(sessionRecording) { data ->
+            processMaskCapturedNetworkRequest(maskCallback, data, logFailure)
+        }
+    }
     setJsProperty(sessionRecording, "captureLogs", config.captureLogs.toJsBoolean())
-
-    val networkCapture = createJsObject()
-    setJsProperty(networkCapture, "recordHeaders", config.captureNetworkTelemetry.toJsBoolean())
-    setJsProperty(sessionRecording, "networkCaptureConfig", networkCapture)
     setJsProperty(options, "session_recording", sessionRecording)
 }
 
@@ -332,6 +355,113 @@ private fun JsAny.toFeatureFlagResult(): FeatureFlagResult? {
     return featureFlagResult(key = key, enabled = enabled, variant = variant, payload = payload)
 }
 
+private fun maskFailureMessage(error: Throwable): String =
+    "[PostHog] maskCapturedNetworkRequest threw ${error::class.simpleName ?: "Exception"}; dropping network record."
+
+private fun processMaskCapturedNetworkRequest(
+    maskCallback: (CapturedNetworkRequest) -> CapturedNetworkRequest?,
+    data: JsAny?,
+    logFailure: (Throwable) -> Unit
+): JsAny? {
+    data ?: return null
+    return try {
+        val initialTimestamp = getJsRoundedLongProperty(data, "timestamp")
+        val initialDuration = getJsRoundedLongProperty(data, "duration")
+        val initialTransferSize = getJsRoundedLongProperty(data, "transferSize")
+        val rawStatus = getJsFiniteIntProperty(data, "status")
+        val rawResponseStatus = getJsFiniteIntProperty(data, "responseStatus")
+        val initialStatusCode = (rawStatus ?: rawResponseStatus)?.takeIf { it > 0 }
+        val input = CapturedNetworkRequest(
+            url = getJsStringProperty(data, "name") ?: "",
+            method = getJsStringProperty(data, "method"),
+            statusCode = initialStatusCode,
+            requestHeaders = getJsStringMapProperty(data, "requestHeaders"),
+            responseHeaders = getJsStringMapProperty(data, "responseHeaders"),
+            requestBody = getJsStringProperty(data, "requestBody"),
+            responseBody = getJsStringProperty(data, "responseBody"),
+            timestamp = initialTimestamp,
+            duration = initialDuration,
+            transferSize = initialTransferSize
+        )
+        val masked = maskCallback(input) ?: return null
+        setJsProperty(data, "name", masked.url.toJsString())
+        setOrDeleteJsProperty(data, "method", masked.method?.toJsString())
+        applyMaskedStatus(data, masked.statusCode, initialStatusCode, rawStatus, rawResponseStatus)
+        setOrDeleteJsProperty(data, "requestHeaders", masked.requestHeaders?.toJsObject())
+        setOrDeleteJsProperty(data, "responseHeaders", masked.responseHeaders?.toJsObject())
+        setOrDeleteJsProperty(data, "requestBody", masked.requestBody?.toJsString())
+        setOrDeleteJsProperty(data, "responseBody", masked.responseBody?.toJsString())
+        masked.timestamp?.let {
+            if (it != initialTimestamp) {
+                setJsProperty(data, "timestamp", numberToJsAny(it.toDouble()))
+            }
+        }
+        if (masked.duration != initialDuration) {
+            setOrDeleteJsProperty(data, "duration", masked.duration?.let { numberToJsAny(it.toDouble()) })
+        }
+        if (masked.transferSize != initialTransferSize) {
+            setOrDeleteJsProperty(data, "transferSize", masked.transferSize?.let { numberToJsAny(it.toDouble()) })
+        }
+        data
+    } catch (error: Throwable) {
+        if (isInitialEntry(data)) throw error
+        logFailure(error)
+        null
+    }
+}
+
+private fun applyMaskedStatus(
+    data: JsAny,
+    maskedStatusCode: Int?,
+    initialStatusCode: Int?,
+    rawStatus: Int?,
+    rawResponseStatus: Int?
+) {
+    if (maskedStatusCode != initialStatusCode) {
+        setOrDeleteJsProperty(data, "status", maskedStatusCode?.let { numberToJsAny(it.toDouble()) })
+        deleteJsProperty(data, "responseStatus")
+    } else {
+        if (rawStatus == null) {
+            deleteJsProperty(data, "status")
+        }
+        if (rawResponseStatus == null || (rawStatus != null && rawResponseStatus != rawStatus)) {
+            deleteJsProperty(data, "responseStatus")
+        }
+    }
+}
+
+private fun getJsFiniteIntProperty(target: JsAny, key: String): Int? =
+    getJsProperty(target, key)?.takeIf { isJsNumber(it) }?.toKotlinDouble()?.takeIf { it.isFinite() }?.toInt()
+
+private fun getJsRoundedLongProperty(target: JsAny, key: String): Long? =
+    getJsProperty(target, key)?.takeIf { isJsNumber(it) }?.toKotlinDouble()?.takeIf { it.isFinite() }?.roundToLong()
+
+private fun getJsStringProperty(target: JsAny, key: String): String? =
+    getJsProperty(target, key)?.takeIf { isJsString(it) }?.toKotlinString()
+
+private fun getJsStringMapProperty(target: JsAny, key: String): MutableMap<String, String>? =
+    getJsProperty(target, key)?.takeIf { isPlainJsObject(it) }?.toKotlinStringMap()
+
+private fun JsAny.toKotlinStringMap(): MutableMap<String, String> {
+    val keys = jsObjectKeys(this)
+    val length = jsArrayLength(keys)
+    val result = LinkedHashMap<String, String>(length)
+    repeat(length) { index ->
+        val key = jsArrayItem(keys, index)?.toKotlinString() ?: return@repeat
+        val value = getJsProperty(this, key) ?: return@repeat
+        result[key] = jsValueToString(value)
+    }
+    return result
+}
+
+private fun setOrDeleteJsProperty(target: JsAny, key: String, value: JsAny?) {
+    if (value == null) {
+        deleteJsProperty(target, key)
+    } else {
+        setJsProperty(target, key, value)
+    }
+}
+
 private fun processBeforeSend(config: PostHogConfig, captureResult: JsAny?): JsAny? {
     captureResult ?: return null
     return try {
@@ -487,8 +617,12 @@ private fun createJsError(name: String, message: String, stack: String): JsAny =
     js("Object.assign(new Error(message), { name: name, stack: stack })")
 private fun numberToJsAny(value: Double): JsAny = js("value")
 private fun setJsProperty(target: JsAny, key: String, value: JsAny?): Unit = js("{ target[key] = value; }")
+private fun deleteJsProperty(target: JsAny, key: String): Unit = js("{ delete target[key]; }")
 private fun setBeforeSendCallback(target: JsAny, callback: (JsAny?) -> JsAny?): Unit =
     js("{ target.before_send = callback; }")
+private fun setMaskCapturedNetworkRequestCallback(target: JsAny, callback: (JsAny?) -> JsAny?): Unit =
+    js("{ target.maskCapturedNetworkRequestFn = callback; }")
+private fun jsValueToString(value: JsAny): String = js("String(value)")
 private fun getJsProperty(target: JsAny, key: String): JsAny? = js("target[key]")
 private fun appendJsArray(target: JsAny, value: JsAny?): Unit = js("{ target.push(value); }")
 private fun jsArrayLength(value: JsAny): Int = js("value.length")
@@ -513,5 +647,8 @@ private fun isPostHogJsLoaded(instance: PostHogJsApi): Boolean = js("instance.__
 private fun overrideSdkInfo(instance: PostHogJsApi, sdkName: String, sdkVersion: String): Unit =
     js("{ instance._overrideSDKInfo?.(sdkName, sdkVersion); }")
 private fun flushPostHogQueues(instance: PostHogJsApi): Unit = js("{ instance._requestQueue?.unload(); instance._retryQueue?.unload(); }")
+private fun isInitialEntry(data: JsAny): Boolean =
+    js("(() => { try { return data.isInitial === true; } catch (_) { return false; } })()")
+private fun logWasmError(message: String): Unit = js("{ console.error(message); }")
 private fun logWasmError(operation: String, message: String): Unit = js("{ console.error('[PostHog] ' + operation + ' failed', message); }")
 private fun logWasmDebug(message: String): Unit = js("{ console.log('[PostHog] ' + message); }")

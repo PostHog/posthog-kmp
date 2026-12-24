@@ -1,6 +1,7 @@
 package com.posthog.kmp
 
 import android.util.Log
+import com.posthog.PostHogMaskCapturedNetworkRequest
 import com.posthog.android.PostHogAndroid
 import com.posthog.android.PostHogAndroidConfig
 import com.posthog.android.replay.PostHogSessionReplayConfig
@@ -17,11 +18,22 @@ internal actual fun platformSetup(config: PostHogConfig, context: PostHogContext
     if (application == null) {
         androidWarningLogger(MISSING_APPLICATION_WARNING)
         // Stop an instance from an earlier setup too, so the SDK is disabled as the warning says.
-        postHogInstance?.close()
+        val previous = postHogInstance
         postHogInstance = null
+        postHogNetworkBinding = null
+        previous?.close()
         return
     }
-    postHogInstance = PostHogAndroid.with(application, config.toAndroidConfig())
+    val previous = postHogInstance
+    postHogInstance = null
+    postHogNetworkBinding = null
+    previous?.close()
+    val instance = PostHogAndroid.with(application, config.toAndroidConfig())
+    postHogNetworkBinding = PostHogNetworkBinding(
+        instance = instance,
+        captureNetworkTelemetry = config.sessionReplay?.captureNetworkTelemetry != false,
+    )
+    postHogInstance = instance
 }
 
 internal fun PostHogConfig.toAndroidConfig(): PostHogAndroidConfig {
@@ -62,7 +74,39 @@ internal fun PostHogConfig.toAndroidConfig(): PostHogAndroidConfig {
                 throttleDelayMs = sessionConfig.throttleDelayMs
             ).apply {
                 verifyScreenshotMaskAlignment = sessionConfig.verifyScreenshotMaskAlignment
+                captureNetworkHeaders = sessionConfig.captureNetworkHeaders
+                captureNetworkBodies = sessionConfig.captureNetworkBodies
+                maskCapturedNetworkRequest = sessionConfig.maskCapturedNetworkRequest?.toAndroidMaskCallback()
             }
         }
+    }
+}
+
+private fun ((CapturedNetworkRequest) -> CapturedNetworkRequest?).toAndroidMaskCallback():
+    PostHogMaskCapturedNetworkRequest = PostHogMaskCapturedNetworkRequest { nativeRequest ->
+    val kmpRequest = CapturedNetworkRequest(
+        url = nativeRequest.url,
+        method = nativeRequest.method,
+        statusCode = nativeRequest.statusCode,
+        requestHeaders = nativeRequest.requestHeaders?.toMutableMap(),
+        responseHeaders = nativeRequest.responseHeaders?.toMutableMap(),
+        requestBody = nativeRequest.requestBody,
+        responseBody = nativeRequest.responseBody,
+        timestamp = nativeRequest.timestamp,
+        duration = nativeRequest.duration,
+        transferSize = nativeRequest.transferSize
+    )
+    val masked = this(kmpRequest) ?: return@PostHogMaskCapturedNetworkRequest null
+    nativeRequest.apply {
+        url = masked.url
+        masked.method?.let { method = it }
+        statusCode = masked.statusCode
+        requestHeaders = masked.requestHeaders?.toMutableMap()
+        responseHeaders = masked.responseHeaders?.toMutableMap()
+        requestBody = masked.requestBody
+        responseBody = masked.responseBody
+        masked.timestamp?.let { timestamp = it }
+        masked.duration?.let { duration = it }
+        transferSize = masked.transferSize
     }
 }

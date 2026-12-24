@@ -95,6 +95,213 @@ class PostHogWasmJsTest {
     }
 
     @Test
+    fun setupOmitsUnsetNetworkCaptureOptionsSoProjectSettingsControlThem() {
+        PostHog.setup(
+            PostHogConfig("phc_test") {
+                sessionReplay {}
+            },
+            PostHogContext()
+        )
+
+        val options = readNestedObject(fakePostHog, "options")
+        assertFalse(hasJsProperty(options, "capture_performance"))
+        assertFalse(hasDeepJsProperty(options, "session_recording", "recordHeaders"))
+        assertFalse(hasDeepJsProperty(options, "session_recording", "recordBody"))
+        assertFalse(hasDeepJsProperty(options, "session_recording", "networkCaptureConfig"))
+        assertFalse(hasDeepJsProperty(options, "session_recording", "maskCapturedNetworkRequestFn"))
+    }
+
+    @Test
+    fun setupMapsNetworkCaptureOptionsWithoutLegacyNetworkCaptureConfig() {
+        for (telemetry in listOf(false, true)) {
+            for (headers in listOf(false, true)) {
+                for (bodies in listOf(false, true)) {
+                    fakePostHog = createFakePostHog()
+                    mockPostHogWasmJs = fakePostHog
+                    currentConfig = null
+
+                    PostHog.setup(
+                        PostHogConfig("phc_test") {
+                            sessionReplay {
+                                captureNetworkTelemetry = telemetry
+                                captureNetworkHeaders = headers
+                                captureNetworkBodies = bodies
+                            }
+                        },
+                        PostHogContext()
+                    )
+
+                    val caseLabel = "telemetry=$telemetry headers=$headers bodies=$bodies"
+                    assertDeepBoolean(fakePostHog, "options", "capture_performance", "network_timing", telemetry, caseLabel)
+                    assertDeepBoolean(fakePostHog, "options", "session_recording", "recordHeaders", telemetry && headers, caseLabel)
+                    assertDeepBoolean(fakePostHog, "options", "session_recording", "recordBody", telemetry && bodies, caseLabel)
+                    assertFalse(
+                        hasDeepJsProperty(readNestedObject(fakePostHog, "options"), "session_recording", "networkCaptureConfig"),
+                        "networkCaptureConfig is not a valid posthog-js option"
+                    )
+                    assertFalse(
+                        hasDeepJsProperty(readNestedObject(fakePostHog, "options"), "session_recording", "maskCapturedNetworkRequestFn"),
+                        "maskCapturedNetworkRequestFn must stay unset so default body scrubbing stays active"
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun setupDisablesHeadersAndBodiesWhenCaptureNetworkTelemetryIsFalse() = verifyTelemetryFalseDisablesHeadersAndBodies()
+
+    @Test
+    fun setupBridgesMaskCapturedNetworkRequestFn() {
+        var observed: CapturedNetworkRequest? = null
+        PostHog.setup(
+            PostHogConfig("phc_test") {
+                sessionReplay {
+                    captureNetworkHeaders = true
+                    captureNetworkBodies = true
+                    maskCapturedNetworkRequest = { request ->
+                        observed = CapturedNetworkRequest(
+                            url = request.url,
+                            method = request.method,
+                            statusCode = request.statusCode,
+                            requestHeaders = request.requestHeaders?.toMutableMap(),
+                            responseHeaders = request.responseHeaders?.toMutableMap(),
+                            requestBody = request.requestBody,
+                            responseBody = request.responseBody,
+                            timestamp = request.timestamp,
+                            duration = request.duration,
+                            transferSize = request.transferSize
+                        )
+                        if (request.url.contains("/drop")) {
+                            null
+                        } else {
+                            request.apply {
+                                url = "https://api.example.com/redacted"
+                                requestHeaders?.set("x-masked", "yes")
+                                responseHeaders = null
+                                requestBody = """{"safe":true}"""
+                                responseBody = null
+                            }
+                        }
+                    }
+                }
+            },
+            PostHogContext()
+        )
+
+        val result = assertNotNull(invokeMaskCapturedNetworkRequest(fakePostHog))
+
+        val seen = assertNotNull(observed)
+        assertEquals("https://api.example.com/users?token=1", seen.url)
+        assertEquals("POST", seen.method)
+        assertEquals(201, seen.statusCode)
+        assertEquals<Map<String, String>?>(
+            mapOf("content-type" to "application/json", "authorization" to "redacted"),
+            seen.requestHeaders
+        )
+        assertEquals<Map<String, String>?>(mapOf("x-trace" to "abc"), seen.responseHeaders)
+        assertEquals("""{"secret":1}""", seen.requestBody)
+        assertEquals("""{"ok":true}""", seen.responseBody)
+        assertEquals(1_760_000_000_000L, seen.timestamp)
+        assertEquals(41L, seen.duration)
+        assertEquals(512L, seen.transferSize)
+
+        assertEquals("https://api.example.com/redacted", readJsString(result, "name"))
+        assertEquals("POST", readJsString(result, "method"))
+        assertEquals(201.0, readJsNumber(result, "status"))
+        assertEquals("resource", readJsString(result, "entryType"))
+        assertEquals(12.5, readJsNumber(result, "startTime"))
+        assertEquals(1_760_000_000_000.0, readJsNumber(result, "timestamp"))
+        assertEquals(40.75, readJsNumber(result, "duration"), "untouched fractional duration must be preserved verbatim")
+        assertEquals(512.0, readJsNumber(result, "transferSize"))
+        assertEquals("yes", readDeepJsString(result, "requestHeaders", "x-masked"))
+        assertFalse(hasJsProperty(result, "responseHeaders"))
+        assertEquals("""{"safe":true}""", readJsString(result, "requestBody"))
+        assertFalse(hasJsProperty(result, "responseBody"))
+        assertNull(invokeMaskCapturedNetworkRequestDrop(fakePostHog))
+        assertNull(invokeMaskCapturedNetworkRequestNull(fakePostHog))
+
+        val initial = assertNotNull(invokeMaskCapturedNetworkRequestInitial(fakePostHog))
+        val initialObserved = assertNotNull(observed)
+        assertNull(initialObserved.statusCode)
+        assertNull(initialObserved.requestHeaders)
+        assertNull(initialObserved.timestamp)
+        assertNull(initialObserved.duration)
+        assertNull(initialObserved.transferSize)
+        assertEquals("https://api.example.com/redacted", readJsString(initial, "name"))
+        assertTrue(readJsBoolean(initial, "isInitial"))
+        assertFalse(hasJsProperty(initial, "method"))
+        assertFalse(hasJsProperty(initial, "status"))
+        assertFalse(hasJsProperty(initial, "requestHeaders"))
+    }
+
+    @Test
+    fun maskCapturedNetworkRequestFnMutatesAndClearsTimingFields() {
+        PostHog.setup(
+            PostHogConfig("phc_test") {
+                sessionReplay {
+                    maskCapturedNetworkRequest = { request ->
+                        request.apply {
+                            timestamp = 1_760_000_000_500L
+                            duration = 250L
+                            transferSize = 1024L
+                        }
+                    }
+                }
+            },
+            PostHogContext()
+        )
+        val mutated = assertNotNull(invokeMaskCapturedNetworkRequest(fakePostHog))
+        assertEquals("number", jsPropertyTypeOf(mutated, "timestamp"))
+        assertEquals("number", jsPropertyTypeOf(mutated, "duration"))
+        assertEquals("number", jsPropertyTypeOf(mutated, "transferSize"))
+        assertEquals(1_760_000_000_500.0, readJsNumber(mutated, "timestamp"))
+        assertEquals(250.0, readJsNumber(mutated, "duration"))
+        assertEquals(1024.0, readJsNumber(mutated, "transferSize"))
+
+        fakePostHog = createFakePostHog()
+        mockPostHogWasmJs = fakePostHog
+        currentConfig = null
+        PostHog.setup(
+            PostHogConfig("phc_test") {
+                sessionReplay {
+                    maskCapturedNetworkRequest = { request ->
+                        request.apply {
+                            timestamp = null
+                            duration = null
+                            transferSize = null
+                        }
+                    }
+                }
+            },
+            PostHogContext()
+        )
+        val cleared = assertNotNull(invokeMaskCapturedNetworkRequest(fakePostHog))
+        assertEquals(1_760_000_000_000.0, readJsNumber(cleared, "timestamp"))
+        assertFalse(hasJsProperty(cleared, "duration"))
+        assertFalse(hasJsProperty(cleared, "transferSize"))
+    }
+
+    @Test
+    fun maskCapturedNetworkRequestFnReadsResponseStatusAndPreservesSentinels() = verifyResponseStatusSentinels()
+
+    @Test
+    fun maskCapturedNetworkRequestFnRedactsAndRewritesResponseStatus() = verifyResponseStatusRedaction()
+
+    @Test
+    fun maskCapturedNetworkRequestFnCatchesNonInitialThrowsAndPropagatesInitial() {
+        fakePostHog = setupWasmMaskCallback(maskCallback = throwingWasmMask("boom"))
+        assertNull(invokeMaskEntry(fakePostHog, makePageUrlEntry()))
+        assertNull(invokeMaskEntry(fakePostHog, makeRequestEntryWithIsInitialFalse()))
+        assertNull(invokeMaskEntry(fakePostHog, makeRequestEntryWithNumericIsInitial()))
+        assertNull(invokeMaskEntry(fakePostHog, makeRequestEntryWithStringIsInitial()))
+        assertTrue(invokeMaskEntryCatchesThrow(fakePostHog, makeInitialNavigationEntry()))
+    }
+
+    @Test
+    fun maskCapturedNetworkRequestFnLogsOncePerSetupOnlyInDebug() = verifyMaskFailureLogOnce()
+
+    @Test
     fun setupMapsBeforeSendToPostHogJs() {
         PostHog.setup(
             PostHogConfig("phc_test") {
@@ -530,6 +737,197 @@ private fun invokeBeforeSendWithoutDistinctId(target: PostHogJsApi): JsAny? =
 private fun invokeBeforeSendWithoutEvent(target: PostHogJsApi): JsAny? =
     js("target.options.before_send({ properties: { distinct_id: 'user-1' } })")
 private fun readJsString(target: JsAny, key: String): String = js("target[key]")
+private fun readJsBoolean(target: JsAny, key: String): Boolean = js("target[key]")
+private fun readJsNumber(target: JsAny, key: String): Double = js("target[key]")
+private fun jsPropertyTypeOf(target: JsAny, key: String): String = js("typeof target[key]")
+private fun hasJsProperty(target: JsAny, key: String): Boolean =
+    js("Object.prototype.hasOwnProperty.call(target, key)")
+private fun invokeMaskCapturedNetworkRequest(target: PostHogJsApi): JsAny? = js(
+    "target.options.session_recording.maskCapturedNetworkRequestFn({ " +
+        "name: 'https://api.example.com/users?token=1', method: 'POST', status: 201, " +
+        "entryType: 'resource', startTime: 12.5, timestamp: 1760000000000, duration: 40.75, " +
+        "transferSize: 512, isInitial: false, " +
+        "requestHeaders: { 'content-type': 'application/json', authorization: 'redacted' }, " +
+        "responseHeaders: { 'x-trace': 'abc' }, " +
+        "requestBody: '{\"secret\":1}', responseBody: '{\"ok\":true}' })"
+)
+private fun invokeMaskCapturedNetworkRequestDrop(target: PostHogJsApi): JsAny? =
+    js("target.options.session_recording.maskCapturedNetworkRequestFn({ name: 'https://api.example.com/drop', method: 'GET' })")
+private fun invokeMaskCapturedNetworkRequestNull(target: PostHogJsApi): JsAny? =
+    js("target.options.session_recording.maskCapturedNetworkRequestFn(null)")
+private fun invokeMaskCapturedNetworkRequestInitial(target: PostHogJsApi): JsAny? = js(
+    "target.options.session_recording.maskCapturedNetworkRequestFn(" +
+        "{ name: 'https://api.example.com/init', entryType: 'navigation', isInitial: true, " +
+        "status: NaN, requestHeaders: ['not-a-map'], timestamp: NaN, duration: Infinity, transferSize: -Infinity })"
+)
+private fun verifyResponseStatusSentinels() {
+    val observedStatuses = mutableListOf<Int?>()
+    val fake = setupWasmMaskCallback { request ->
+        observedStatuses.add(request.statusCode)
+        request
+    }
+    val cases = listOf(
+        Triple(makeObserverStatusEntry(404), null, 404.0),
+        Triple(makeObserverStatusWithUndefinedEntry(404), null, 404.0),
+        Triple(makeObserverStatusWithUndefinedEntry(0), null, 0.0),
+        Triple(makeFetchStatusEntry(0, 0), 0.0, 0.0),
+        Triple(makeFetchStatusEntry(0, 200), 0.0, null),
+        Triple(makeFetchStatusEntry(503, 200), 503.0, null),
+        Triple(makeObserverNanResponseStatusEntry(), null, null),
+    )
+    for ((entry, expectedStatus, expectedResponseStatus) in cases) {
+        val result = assertNotNull(invokeMaskEntry(fake, entry))
+        assertOptionalJsNumber(result, "status", expectedStatus)
+        assertOptionalJsNumber(result, "responseStatus", expectedResponseStatus)
+    }
+    assertEquals(listOf(404, 404, null, null, null, 503, null), observedStatuses)
+}
+
+private fun verifyResponseStatusRedaction() {
+    val clearedObserved = mutableListOf<Int?>()
+    val clearFake = setupWasmMaskCallback { request ->
+        clearedObserved.add(request.statusCode)
+        request.apply { statusCode = null }
+    }
+    val observerCleared = assertNotNull(invokeMaskEntry(clearFake, makeObserverStatusEntry(404)))
+    assertOptionalJsNumber(observerCleared, "status", null)
+    assertOptionalJsNumber(observerCleared, "responseStatus", null)
+    val fetchCleared = assertNotNull(invokeMaskEntry(clearFake, makeFetchStatusEntry(200, 200)))
+    assertOptionalJsNumber(fetchCleared, "status", null)
+    assertOptionalJsNumber(fetchCleared, "responseStatus", null)
+    assertEquals<List<Int?>>(listOf(404, 200), clearedObserved)
+
+    val rewriteFake = setupWasmMaskCallback { request -> request.apply { statusCode = 299 } }
+    val fetchRewritten = assertNotNull(invokeMaskEntry(rewriteFake, makeFetchStatusEntry(200, 200)))
+    assertOptionalJsNumber(fetchRewritten, "status", 299.0)
+    assertOptionalJsNumber(fetchRewritten, "responseStatus", null)
+}
+
+private fun verifyMaskFailureLogOnce() {
+    val capture = installConsoleErrorCapture()
+    try {
+        val debugFake = setupWasmMaskCallback(debug = true, maskCallback = throwingWasmMask("secret-boom"))
+        assertNull(invokeMaskEntry(debugFake, makePageUrlEntry()))
+        assertNull(invokeMaskEntry(debugFake, makeRequestEntryWithIsInitialFalse()))
+        assertEquals(1, readCapturedErrorCount(capture))
+        val logged = readCapturedError(capture, 0)
+        assertEquals("[PostHog] maskCapturedNetworkRequest threw IllegalStateException; dropping network record.", logged)
+        assertFalse(logged.contains("secret-boom"))
+
+        val reSetupFake = setupWasmMaskCallback(debug = true, maskCallback = throwingWasmMask("second-secret"))
+        assertNull(invokeMaskEntry(reSetupFake, makePageUrlEntry()))
+        assertEquals(2, readCapturedErrorCount(capture))
+
+        val quietFake = setupWasmMaskCallback(debug = false, maskCallback = throwingWasmMask("quiet-secret"))
+        assertNull(invokeMaskEntry(quietFake, makePageUrlEntry()))
+        assertEquals(2, readCapturedErrorCount(capture))
+    } finally {
+        restoreConsoleErrorCapture(capture)
+    }
+}
+
+private fun verifyTelemetryFalseDisablesHeadersAndBodies() {
+    val telemetryOffOnly = setupWasmSessionReplay { captureNetworkTelemetry = false }
+    assertDeepBoolean(telemetryOffOnly, "options", "capture_performance", "network_timing", false)
+    assertDeepBoolean(telemetryOffOnly, "options", "session_recording", "recordHeaders", false)
+    assertDeepBoolean(telemetryOffOnly, "options", "session_recording", "recordBody", false)
+
+    val telemetryOffWithPayloads = setupWasmSessionReplay {
+        captureNetworkTelemetry = false
+        captureNetworkHeaders = true
+        captureNetworkBodies = true
+    }
+    assertDeepBoolean(telemetryOffWithPayloads, "options", "capture_performance", "network_timing", false)
+    assertDeepBoolean(telemetryOffWithPayloads, "options", "session_recording", "recordHeaders", false)
+    assertDeepBoolean(telemetryOffWithPayloads, "options", "session_recording", "recordBody", false)
+
+    val telemetryOnOnly = setupWasmSessionReplay { captureNetworkTelemetry = true }
+    assertDeepBoolean(telemetryOnOnly, "options", "capture_performance", "network_timing", true)
+    assertFalse(hasDeepJsProperty(readNestedObject(telemetryOnOnly, "options"), "session_recording", "recordHeaders"))
+    assertFalse(hasDeepJsProperty(readNestedObject(telemetryOnOnly, "options"), "session_recording", "recordBody"))
+}
+
+private fun isDeepJsBoolean(target: PostHogJsApi, parent: String, child: String, key: String): Boolean =
+    js("Object.prototype.hasOwnProperty.call(target[parent][child], key) && typeof target[parent][child][key] === 'boolean'")
+
+private fun assertDeepBoolean(
+    target: PostHogJsApi,
+    parent: String,
+    child: String,
+    key: String,
+    expected: Boolean,
+    message: String? = null
+) {
+    assertTrue(isDeepJsBoolean(target, parent, child, key), message ?: "$parent.$child.$key must be an explicit boolean")
+    assertEquals(expected, readDeepBoolean(target, parent, child, key), message)
+}
+
+private fun setupWasmSessionReplay(
+    debug: Boolean = false,
+    configure: SessionReplayConfig.Builder.() -> Unit
+): PostHogJsApi {
+    val fake = createFakePostHog()
+    mockPostHogWasmJs = fake
+    currentConfig = null
+    PostHog.setup(
+        PostHogConfig("phc_test") {
+            this.debug = debug
+            sessionReplay(configure)
+        },
+        PostHogContext()
+    )
+    return fake
+}
+
+private fun setupWasmMaskCallback(
+    debug: Boolean = false,
+    maskCallback: (CapturedNetworkRequest) -> CapturedNetworkRequest?
+): PostHogJsApi = setupWasmSessionReplay(debug = debug) {
+    maskCapturedNetworkRequest = maskCallback
+}
+
+private fun throwingWasmMask(message: String): (CapturedNetworkRequest) -> CapturedNetworkRequest? =
+    { throw IllegalStateException(message) }
+
+private fun assertOptionalJsNumber(target: JsAny, key: String, expected: Double?) {
+    if (expected == null) assertFalse(hasJsProperty(target, key)) else assertEquals(expected, readJsNumber(target, key))
+}
+
+private fun invokeMaskEntry(target: PostHogJsApi, entry: JsAny): JsAny? =
+    js("target.options.session_recording.maskCapturedNetworkRequestFn(entry)")
+private fun invokeMaskEntryCatchesThrow(target: PostHogJsApi, entry: JsAny): Boolean = js(
+    "(() => { try { target.options.session_recording.maskCapturedNetworkRequestFn(entry); " +
+        "return false; } catch (e) { return true; } })()"
+)
+private fun makeObserverStatusEntry(responseStatus: Int): JsAny =
+    js("({ name: 'https://api.example.com/obs', entryType: 'resource', responseStatus: responseStatus })")
+private fun makeObserverStatusWithUndefinedEntry(responseStatus: Int): JsAny =
+    js("({ name: 'https://api.example.com/obs-undef', entryType: 'resource', status: undefined, responseStatus: responseStatus })")
+private fun makeObserverNanResponseStatusEntry(): JsAny =
+    js("({ name: 'https://api.example.com/nan', entryType: 'resource', responseStatus: NaN })")
+private fun makeFetchStatusEntry(status: Int, responseStatus: Int): JsAny =
+    js("({ name: 'https://api.example.com/fetch', method: 'GET', status: status, responseStatus: responseStatus })")
+private fun makePageUrlEntry(): JsAny =
+    js("({ name: 'https://app.example.com/dashboard' })")
+private fun makeRequestEntryWithIsInitialFalse(): JsAny =
+    js("({ name: 'https://api.example.com/req', method: 'GET', isInitial: false })")
+private fun makeRequestEntryWithNumericIsInitial(): JsAny =
+    js("({ name: 'https://api.example.com/req', method: 'GET', isInitial: 1 })")
+private fun makeRequestEntryWithStringIsInitial(): JsAny =
+    js("({ name: 'https://api.example.com/req', method: 'GET', isInitial: 'true' })")
+private fun makeInitialNavigationEntry(): JsAny =
+    js("({ name: 'https://api.example.com/boom', entryType: 'navigation', isInitial: true })")
+private fun installConsoleErrorCapture(): JsAny = js(
+    """(() => {
+        const original = console.error;
+        const calls = [];
+        console.error = (...args) => { calls.push(args.map(String).join(' | ')); };
+        return { original, calls };
+    })()"""
+)
+private fun restoreConsoleErrorCapture(capture: JsAny): Unit = js("{ console.error = capture.original; }")
+private fun readCapturedErrorCount(capture: JsAny): Int = js("capture.calls.length")
+private fun readCapturedError(capture: JsAny, index: Int): String = js("capture.calls[index]")
 private fun readDeepJsString(target: JsAny, parent: String, key: String): String = js("target[parent][key]")
 private fun hasDeepJsProperty(target: JsAny, parent: String, key: String): Boolean =
     js("Object.prototype.hasOwnProperty.call(target[parent], key)")
