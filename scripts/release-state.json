@@ -1,0 +1,10 @@
+[
+  {
+    "name": "posthog-kmp",
+    "versionFile": "package.json",
+    "versionPattern": "\"version\": \"([^\"]+)\"",
+    "tagPrefix": "",
+    "changelog": "CHANGELOG.md",
+    "recovery": "Once its version bump is on main, finish it with the Republish Release workflow, using the version bump commit as the ref, then re-run this one."
+  }
+]

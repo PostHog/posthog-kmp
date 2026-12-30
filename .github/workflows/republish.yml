@@ -134,13 +134,11 @@ jobs:
             echo "Release $NEW_VERSION already exists, skipping"
             exit 0
           fi
-          # Extract the latest changelog entry (content between the first and second ## header)
-          LAST_CHANGELOG_ENTRY=$(awk '/^## /{if (flag) exit; flag=1; next} flag' CHANGELOG.md | awk 'NF{f=1} f{l[++n]=$0; if(NF) last=n} END{for(i=1;i<=last;i++) print l[i]}')
-          LAST_CHANGELOG_ENTRY=${LAST_CHANGELOG_ENTRY:-"see CHANGELOG.md"}
+          RELEASE_NOTES=$(node scripts/release-state.cjs notes --package posthog-kmp --version "$NEW_VERSION")
           gh release create "$NEW_VERSION" \
             --target "$(git rev-parse HEAD)" \
             --title "$NEW_VERSION" \
-            --notes "$LAST_CHANGELOG_ENTRY"
+            --notes "$RELEASE_NOTES"
 
   notify-released:
     name: Notify Slack - Released
