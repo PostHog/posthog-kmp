@@ -112,3 +112,7 @@ posthog-kmp@1.5.0:
   dir: ""
   intents:
     - kind-snakes-buy
+posthog-kmp@1.5.1:
+  dir: ""
+  intents:
+    - fair-monkeys-kiss
