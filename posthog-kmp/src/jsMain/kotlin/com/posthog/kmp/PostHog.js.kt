@@ -167,7 +167,8 @@ internal actual fun platformGetDistinctId(): String? {
 
 internal actual fun platformRegister(key: String, value: Any) {
     val props = js("{}")
-    props[key] = value
+    // A super property is merged into later events, so it needs capture's value conversion
+    props[key] = value.toJsValue()
     PostHogJs.register(props)
 }
 

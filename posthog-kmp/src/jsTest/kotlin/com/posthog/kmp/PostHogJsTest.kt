@@ -248,6 +248,17 @@ class PostHogJsTest {
     }
 
     @Test
+    fun testRegisterSerializesContainersAndLongsLikeCapture() {
+        PostHog.register("tags", setOf("a"))
+        PostHog.register("nested", mapOf("ids" to listOf(1)))
+        PostHog.register("ms", 5L)
+        val calls = calledMethods.filter { it.first == "register" }.map { it.second }
+        assertEquals("""["a"]""", stringify(calls[0][0]["tags"]))
+        assertEquals("""{"ids":[1]}""", stringify(calls[1][0]["nested"]))
+        assertEquals("5", stringify(calls[2][0]["ms"]))
+    }
+
+    @Test
     fun testUnregisterRoutesCorrectly() {
         PostHog.unregister("super_prop")
         val call = getCall("unregister")
