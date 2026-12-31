@@ -109,6 +109,55 @@ class PostHogJvmTest {
     }
 
     @Test
+    fun testCaptureDropsNullPropertyValuesInNestedObjects() {
+        PostHog.capture(
+            "test_event",
+            mapOf(
+                "user" to mapOf("name" to "Ada", "nickname" to null),
+                "items" to listOf(mapOf("id" to 1, "label" to null)),
+                "empty" to mapOf("only" to null)
+            )
+        )
+        assertMethodCalled(
+            "capture",
+            "test_event",
+            null,
+            mapOf(
+                "user" to mapOf("name" to "Ada"),
+                "items" to listOf(mapOf("id" to 1)),
+                "empty" to emptyMap<String, Any>()
+            ),
+            null, null, null, null, null
+        )
+    }
+
+    @Test
+    fun testCaptureKeepsNullCollectionElementsInPlace() {
+        PostHog.capture("test_event", mapOf("items" to listOf("a", null, "b")))
+        assertMethodCalled(
+            "capture",
+            "test_event",
+            null,
+            mapOf("items" to listOf("a", null, "b")),
+            null, null, null, null, null
+        )
+    }
+
+    @Test
+    fun testCaptureKeepsSelfReferencingPropertyValues() {
+        val cycle = mutableMapOf<String, Any?>("drop" to null)
+        cycle["self"] = cycle
+
+        PostHog.capture("test_event", mapOf("cycle" to cycle))
+
+        val properties = fakeInterface.calledMethods.single { it.first == "capture" }.second[2]
+        @Suppress("UNCHECKED_CAST")
+        val captured = (properties as Map<String, Any>)["cycle"] as Map<String, Any>
+        assertEquals(setOf("self"), captured.keys)
+        assertTrue(captured["self"] === cycle)
+    }
+
+    @Test
     fun testIdentifyRoutesCorrectly() {
         PostHog.identify("user_123", mapOf("email" to "test@example.com"))
         assertMethodCalled("identify", "user_123", mapOf("email" to "test@example.com"), null, null)
