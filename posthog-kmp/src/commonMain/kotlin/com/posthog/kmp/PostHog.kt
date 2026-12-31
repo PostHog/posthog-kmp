@@ -49,7 +49,8 @@ public object PostHog {
     /**
      * Capture an event with optional properties.
      *
-     * Properties with null values are dropped so all platforms send the same event shape.
+     * Properties with null values are dropped, in nested objects too, so all platforms send the
+     * same event shape. Lists keep their null elements, at their original positions.
      * Groups from [CaptureOptions.groups] are merged with groups registered via [group]
      * (they do not replace them).
      *
@@ -104,7 +105,8 @@ public object PostHog {
     /**
      * Capture a screen/page view event.
      *
-     * Properties with null values are dropped so all platforms send the same event shape.
+     * Properties with null values are dropped, in nested objects too, so all platforms send the
+     * same event shape. Lists keep their null elements, at their original positions.
      *
      * @param screenName The name of the screen or page. It takes precedence over a
      *   `$screen_name` key in [properties].
@@ -615,10 +617,49 @@ private fun resolveSendFeatureFlagEvent(override: Boolean?): Boolean {
 }
 
 private fun Map<String, Any?>.dropNullValues(): Map<String, Any>? {
-    return buildMap {
-        this@dropNullValues.forEach { (key, value) -> if (value != null) put(key, value) }
-    }.ifEmpty { null }
+    @Suppress("UNCHECKED_CAST")
+    val cleaned = cleanNullValues(arrayListOf<Any>(this)) as Map<String, Any>
+    return cleaned.ifEmpty { null }
 }
+
+private fun Map<*, *>.cleanNullValues(ancestors: ArrayList<Any>): Map<Any?, Any> {
+    return buildMap {
+        this@cleanNullValues.forEach { (key, value) ->
+            if (value != null) put(key, value.cleanNested(ancestors))
+        }
+    }
+}
+
+/**
+ * Null members are dropped from nested objects too, so every platform sends the same event shape.
+ * Collections keep their null elements, at their original positions: dropping one would renumber
+ * the rest.
+ *
+ * [ancestors] holds the containers currently being copied, innermost last, as in
+ * `NativeProperties.apple.kt`: depth alone does not bound a cycle, and a container holding itself
+ * is left as it is rather than copied forever.
+ */
+private fun Any.cleanNested(ancestors: ArrayList<Any>): Any {
+    if (this !is Map<*, *> && this !is Collection<*>) return this
+    if (ancestors.size >= MAX_PROPERTY_DEPTH || ancestors.holds(this)) return this
+    ancestors.add(this)
+    val cleaned = when (this) {
+        is Map<*, *> -> cleanNullValues(ancestors)
+        is Collection<*> -> map { it?.cleanNested(ancestors) }
+        else -> this
+    }
+    ancestors.removeAt(ancestors.size - 1)
+    return cleaned
+}
+
+private fun ArrayList<Any>.holds(value: Any): Boolean {
+    for (ancestor in this) {
+        if (ancestor === value) return true
+    }
+    return false
+}
+
+private const val MAX_PROPERTY_DEPTH = 512
 
 // ==================== Platform Expect Functions ====================
 
